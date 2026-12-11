@@ -1,6 +1,8 @@
 package com.nihongoroad.core
 
-/** 하루 공부 시간에 따른 분량. */
+import kotlin.math.roundToInt
+
+/** 하루 공부 시간에 따른 하루 최대치. 실제 양은 Planner가 고른 시간에 맞춰 이 안에서 정함. */
 data class Quota(
     val newVocab: Int,
     val newKanji: Int,
@@ -10,23 +12,78 @@ data class Quota(
     val speaking: Int,
     val reading: Int,
 ) {
-    /** 대략 걸리는 시간(초). 복습은 실제 개수로 계산. */
-    fun estimateSeconds(reviews: Int): Int =
-        newVocab * 40 + newKanji * 50 + newGrammar * 240 + reviews * 10 +
-            listening * 30 + speaking * 40 + reading * 360
-
     companion object {
         private val table = sortedMapOf(
-            30 to Quota(10, 4, 1, 80, 5, 5, 0),
-            45 to Quota(15, 6, 1, 120, 6, 6, 1),
-            60 to Quota(20, 8, 2, 150, 8, 8, 1),
-            90 to Quota(25, 10, 2, 200, 10, 10, 1),
-            120 to Quota(30, 12, 3, 250, 12, 12, 2),
+            30 to Quota(20, 6, 2, 80, 10, 6, 1),
+            45 to Quota(28, 9, 2, 120, 12, 8, 1),
+            60 to Quota(35, 12, 3, 150, 15, 10, 1),
+            90 to Quota(45, 16, 4, 200, 20, 12, 2),
+            120 to Quota(55, 20, 5, 250, 25, 15, 2),
         )
 
         fun forMinutes(minutes: Int): Quota {
             val m = minutes.coerceIn(30, 120)
             return table.headMap(m + 1).values.last()
+        }
+    }
+}
+
+/** 항목 하나에 걸리는 시간(초). 독해는 레벨별 기본 시간에 readFactor를 곱함. */
+data class Pace(
+    val vocab: Double = 25.0,
+    val kanji: Double = 35.0,
+    val grammar: Double = 180.0,
+    val review: Double = 8.0,
+    val listen: Double = 20.0,
+    val speak: Double = 30.0,
+    val readFactor: Double = 1.0,
+    /** 실제 기록으로 맞춘 값인지. */
+    val learned: Boolean = false,
+) {
+    fun reading(level: Level?): Double = readBase(level) * readFactor
+
+    companion object {
+        val DEFAULT = Pace()
+
+        /** 독해 한 편 기본 시간: N5 3분 ~ N1 8분. */
+        fun readBase(level: Level?): Double = when (level) {
+            Level.N5, null -> 180.0
+            Level.N4 -> 240.0
+            Level.N3 -> 300.0
+            Level.N2 -> 360.0
+            Level.N1 -> 480.0
+        }
+
+        /** 이만큼 쓴 날이 있어야 속도를 배움(약 일주일). */
+        const val MIN_DAYS = 5
+
+        /**
+         * 실제 기록으로 속도를 맞춤.
+         * samples: 종류(vocab, kanji, grammar, review, listen, speak, read) → (걸린 초, 항목 수).
+         * 독해의 항목 수는 기본 시간(초)의 합. 기록이 적은 종류는 기본값을 쓰고,
+         * 기본값의 절반~두 배 안에서만 바꿈.
+         */
+        fun learn(samples: Map<String, Pair<Long, Int>>, activeDays: Int): Pace {
+            if (activeDays < MIN_DAYS) return DEFAULT
+            val d = DEFAULT
+            fun fit(kind: String, base: Double, minCount: Int): Double {
+                val (secs, n) = samples[kind] ?: return base
+                if (n < minCount || secs <= 0) return base
+                return (secs.toDouble() / n).coerceIn(base * 0.5, base * 2.0)
+            }
+            val read = samples["read"]?.let { (secs, baseSum) ->
+                if (baseSum >= 2 * 180 && secs > 0) (secs.toDouble() / baseSum).coerceIn(0.5, 2.0) else null
+            } ?: 1.0
+            return Pace(
+                vocab = fit("vocab", d.vocab, 30),
+                kanji = fit("kanji", d.kanji, 15),
+                grammar = fit("grammar", d.grammar, 4),
+                review = fit("review", d.review, 50),
+                listen = fit("listen", d.listen, 20),
+                speak = fit("speak", d.speak, 15),
+                readFactor = read,
+                learned = true,
+            )
         }
     }
 }
@@ -43,6 +100,10 @@ data class Progress(
     val doneReadings: Set<String> = emptySet(),
     /** 오늘 이미 새로 시작한 항목 수(종류별). */
     val newToday: Map<ItemKind, Int> = emptyMap(),
+    /** 오늘 이미 한 복습·듣기·말하기 수. */
+    val reviewsToday: Int = 0,
+    val listeningToday: Int = 0,
+    val speakingToday: Int = 0,
 )
 
 data class DayPlan(
@@ -50,9 +111,11 @@ data class DayPlan(
     val newVocab: List<Vocab>,
     val newKanji: List<Kanji>,
     val newGrammar: List<Grammar>,
+    /** 오늘 하루 듣기·말하기 문제 수(이미 한 것 포함). */
     val listening: Int,
     val speaking: Int,
     val reading: List<Reading>,
+    /** 남은 계획에 걸릴 시간(분). */
     val estimateMinutes: Int,
 ) {
     val isEmpty: Boolean
@@ -84,24 +147,78 @@ object Planner {
         return out
     }
 
-    fun plan(content: Content, settings: Settings, progress: Progress, today: Long): DayPlan {
+    /** 하루 양(이미 한 것 포함). */
+    private data class DayAmount(val vocab: Int, val kanji: Int, val grammar: Int, val listening: Int, val speaking: Int, val reading: Int)
+
+    /**
+     * 복습을 먼저 넣고, 남은 시간을 새 항목·듣기·말하기·독해로 채움.
+     * 모두 하루 최대치(Quota) 안에서, 시간이 모자라면 같은 비율로 줄임.
+     * 하루 양은 오늘 이미 한 것까지 합쳐 계산하므로 공부하는 중에 양이 늘어나지 않음.
+     */
+    fun plan(content: Content, settings: Settings, progress: Progress, today: Long, pace: Pace = Pace.DEFAULT): DayPlan {
         val q = Quota.forMinutes(settings.minutes)
+        val budget = settings.minutes * 60.0
         val dueTotal = progress.cards.values.count { it.due <= today }
+        // 복습은 고른 시간의 60%까지 먼저 넣음
+        val reviewCap = maxOf(q.reviewCap, (budget * 0.6 / pace.review).toInt())
+        val reviews = Srs.dueCards(progress.cards.values, today, (reviewCap - progress.reviewsToday).coerceAtLeast(0))
         // 밀린 복습이 하루 몫을 넘으면 새 항목을 절반으로 줄여서 복습이 쌓이지 않게 함
-        val scale = { n: Int -> if (dueTotal > q.reviewCap) (n + 1) / 2 else n }
-        val left = { kind: ItemKind, n: Int -> (scale(n) - (progress.newToday[kind] ?: 0)).coerceAtLeast(0) }
-        val reviews = Srs.dueCards(progress.cards.values, today, q.reviewCap)
-        val vocab = pickNew(content, settings, progress, left(ItemKind.VOCAB, q.newVocab), { it.vocab }, { it.id })
-        val kanji = pickNew(content, settings, progress, left(ItemKind.KANJI, q.newKanji), { it.kanji }, { it.id })
-        val grammar = pickNew(content, settings, progress, left(ItemKind.GRAMMAR, q.newGrammar), { it.grammar }, { Keys.grammar(it.id) })
-        val reading = levelOrder(settings).asSequence()
+        val half = { n: Int -> if (dueTotal > reviewCap) (n + 1) / 2 else n }
+        val done = { kind: ItemKind -> progress.newToday[kind] ?: 0 }
+
+        val readTodayDone = done(ItemKind.READING)
+        val readCandidates = levelOrder(settings).asSequence()
             .flatMap { content[it].reading.asSequence() }
             .filter { Keys.reading(it.id) !in progress.doneReadings }
-            .take(left(ItemKind.READING, q.reading))
+            .take(half(q.reading))
             .toList()
-        val secs = vocab.size * 40 + kanji.size * 50 + grammar.size * 240 + reviews.size * 10 +
-            q.listening * 30 + q.speaking * 40 + reading.size * 360
-        return DayPlan(reviews, vocab, kanji, grammar, q.listening, q.speaking, reading, (secs + 59) / 60)
+        // 오늘 이미 읽은 글은 후보에서 빠졌으므로 학습 레벨 기준 시간으로 셈
+        val readSecs = { n: Int ->
+            minOf(n, readTodayDone) * pace.reading(settings.level) +
+                readCandidates.take((n - readTodayDone).coerceAtLeast(0)).sumOf { pace.reading(content.levelOf(Keys.reading(it.id))) }
+        }
+
+        val max = DayAmount(half(q.newVocab), half(q.newKanji), half(q.newGrammar), q.listening, q.speaking, half(q.reading))
+        fun cost(a: DayAmount): Double =
+            a.vocab * pace.vocab + a.kanji * pace.kanji + a.grammar * pace.grammar +
+                a.listening * pace.listen + a.speaking * pace.speak + readSecs(a.reading)
+        val room = budget - (progress.reviewsToday + reviews.size) * pace.review
+        var amount = max
+        if (cost(max) > room) {
+            var f = (room / cost(max)).coerceIn(0.0, 1.0)
+            while (true) {
+                fun sc(n: Int) = (n * f).roundToInt()
+                amount = DayAmount(sc(max.vocab), sc(max.kanji), sc(max.grammar), sc(max.listening), sc(max.speaking), (max.reading * f).toInt())
+                if (cost(amount) <= room || f <= 0.0) break
+                f = (f - 0.02).coerceAtLeast(0.0)
+            }
+            // 줄이고 남은 시간에 하나씩 더 넣음(문법·단어·한자·듣기·말하기·독해 차례)
+            var added = true
+            while (added) {
+                added = false
+                val tries = listOf(
+                    amount.copy(grammar = amount.grammar + 1).takeIf { amount.grammar < max.grammar },
+                    amount.copy(vocab = amount.vocab + 1).takeIf { amount.vocab < max.vocab },
+                    amount.copy(kanji = amount.kanji + 1).takeIf { amount.kanji < max.kanji },
+                    amount.copy(listening = amount.listening + 1).takeIf { amount.listening < max.listening },
+                    amount.copy(speaking = amount.speaking + 1).takeIf { amount.speaking < max.speaking },
+                    amount.copy(reading = amount.reading + 1).takeIf { amount.reading < max.reading },
+                )
+                for (t in tries) if (t != null && cost(t) <= room) { amount = t; added = true }
+            }
+        }
+
+        val left = { kind: ItemKind, n: Int -> (n - done(kind)).coerceAtLeast(0) }
+        val vocab = pickNew(content, settings, progress, left(ItemKind.VOCAB, amount.vocab), { it.vocab }, { it.id })
+        val kanji = pickNew(content, settings, progress, left(ItemKind.KANJI, amount.kanji), { it.kanji }, { it.id })
+        val grammar = pickNew(content, settings, progress, left(ItemKind.GRAMMAR, amount.grammar), { it.grammar }, { Keys.grammar(it.id) })
+        val reading = readCandidates.take(left(ItemKind.READING, amount.reading))
+        val secs = vocab.size * pace.vocab + kanji.size * pace.kanji + grammar.size * pace.grammar +
+            reviews.size * pace.review +
+            (amount.listening - progress.listeningToday).coerceAtLeast(0) * pace.listen +
+            (amount.speaking - progress.speakingToday).coerceAtLeast(0) * pace.speak +
+            reading.sumOf { pace.reading(content.levelOf(Keys.reading(it.id))) }
+        return DayPlan(reviews, vocab, kanji, grammar, amount.listening, amount.speaking, reading, ((secs + 59) / 60).toInt())
     }
 }
 

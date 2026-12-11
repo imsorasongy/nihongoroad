@@ -14,6 +14,7 @@ import com.nihongoroad.core.Grade
 import com.nihongoroad.core.ItemKind
 import com.nihongoroad.core.Keys
 import com.nihongoroad.core.Level
+import com.nihongoroad.core.Pace
 import com.nihongoroad.core.Planner
 import com.nihongoroad.core.Progress
 import com.nihongoroad.core.Settings
@@ -61,6 +62,7 @@ class AppState(private val context: Context) {
         ttsRate = store.get("ttsRate")?.toFloatOrNull() ?: 1.0f
         tts.rate = ttsRate
         onboarded = store.get("onboarded") == "1"
+        learnPace()
         content = loaded.first
         version++
     }
@@ -78,15 +80,61 @@ class AppState(private val context: Context) {
                 ItemKind.GRAMMAR to (log[LOG_NEW_G] ?: 0),
                 ItemKind.READING to (log[LOG_READ] ?: 0),
             ),
+            reviewsToday = log[LOG_REVIEW] ?: 0,
+            listeningToday = log[LOG_LISTEN] ?: 0,
+            speakingToday = log[LOG_SPEAK] ?: 0,
         )
     }
 
     fun todayLog(): Map<String, Int> = store.logsSince(today())[today()].orEmpty()
 
-    fun plan(): DayPlan? = content?.let { Planner.plan(it, settings, progress(), today()) }
+    fun plan(): DayPlan? = content?.let { Planner.plan(it, settings, progress(), today(), pace) }
+
+    /** 항목 하나에 걸리는 시간. 일주일쯤 쓰면 실제 기록으로 맞춤. */
+    var pace: Pace = Pace.DEFAULT
+        private set
+
+    private fun learnPace() {
+        val from = today() - PACE_WINDOW_DAYS + 1
+        val logs = store.logsSince(from)
+        val activeDays = logs.values.count { (it[LOG_SECONDS] ?: 0) > 0 }
+        val samples = PACE_KINDS.associateWith { kind ->
+            logs.values.sumOf { (it["pt_$kind"] ?: 0).toLong() } to logs.values.sumOf { it["pn_$kind"] ?: 0 }
+        }
+        pace = Pace.learn(samples, activeDays)
+    }
+
+    // 학습 화면 하나에서 걸린 시간과 한 항목 수를 재서 속도를 배움
+    private var paceKind: String? = null
+    private var paceStart = 0L
+    private val paceKeys = HashSet<String>()
+    private var paceCount = 0
+
+    /** 학습 화면을 열 때. kind: vocab, kanji, grammar, review, listen, speak, read. */
+    fun beginPace(kind: String) {
+        paceKind = kind
+        paceStart = System.currentTimeMillis()
+        paceKeys.clear()
+        paceCount = 0
+    }
+
+    /** 학습 화면을 닫을 때. 한 항목이 있으면 걸린 시간과 항목 수를 기록. */
+    fun endPace() {
+        val kind = paceKind ?: return
+        paceKind = null
+        val secs = ((System.currentTimeMillis() - paceStart) / 1000).coerceAtMost(45 * 60).toInt()
+        val n = paceKeys.size + paceCount
+        if (secs > 0 && n > 0) {
+            store.addLog(today(), "pt_$kind", secs)
+            store.addLog(today(), "pn_$kind", n)
+            learnPace()
+            version++
+        }
+    }
 
     /** 카드에 점수를 매김. 처음 보는 항목이면 새 항목으로 기록. */
     fun grade(key: String, grade: Grade): Card {
+        if (paceKind != null) paceKeys += key
         val t = today()
         val old = cards[key]
         if (old == null) {
@@ -109,6 +157,8 @@ class AppState(private val context: Context) {
     fun markReadingDone(id: String) {
         val key = Keys.reading(id)
         if (done.add(key)) {
+            // 독해는 레벨마다 길이가 달라서 기본 시간(초)을 항목 수 대신 기록
+            if (paceKind == "read") paceCount += Pace.readBase(content?.levelOf(key)).toInt()
             store.markDone(key, today())
             log(LOG_READ)
             version++
@@ -118,6 +168,7 @@ class AppState(private val context: Context) {
     fun isReadingDone(id: String) = Keys.reading(id) in done
 
     fun log(kind: String, n: Int = 1) {
+        if (paceKind != null && (kind == LOG_LISTEN || kind == LOG_SPEAK)) paceCount += n
         store.addLog(today(), kind, n)
         version++
     }
@@ -158,6 +209,7 @@ class AppState(private val context: Context) {
         store.resetProgress()
         cards.clear()
         done.clear()
+        pace = Pace.DEFAULT
         version++
     }
 
@@ -180,5 +232,7 @@ class AppState(private val context: Context) {
         const val LOG_LISTEN = "listen"
         const val LOG_SPEAK = "speak"
         const val LOG_SECONDS = "sec"
+        const val PACE_WINDOW_DAYS = 14
+        val PACE_KINDS = listOf("vocab", "kanji", "grammar", "review", "listen", "speak", "read")
     }
 }

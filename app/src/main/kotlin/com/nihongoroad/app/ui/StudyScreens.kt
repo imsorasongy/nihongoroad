@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +56,23 @@ sealed interface Session {
 
 @Composable
 fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
+    // 화면별로 걸린 시간을 재서 하루 양 계산에 쓰는 속도를 배움
+    val paceKind = when (session) {
+        is Session.Cards -> when (session.title) {
+            "복습" -> "review"
+            "새 단어" -> "vocab"
+            "새 한자" -> "kanji"
+            else -> null
+        }
+        is Session.GrammarNew -> "grammar"
+        is Session.Listening -> "listen"
+        is Session.Speaking -> "speak"
+        is Session.ReadingS -> "read"
+    }
+    DisposableEffect(session) {
+        if (paceKind != null) app.beginPace(paceKind)
+        onDispose { if (paceKind != null) app.endPace() }
+    }
     when (session) {
         is Session.Cards -> CardsSession(app, session, onClose)
         is Session.GrammarNew -> GrammarSession(app, session.ids, onClose)
