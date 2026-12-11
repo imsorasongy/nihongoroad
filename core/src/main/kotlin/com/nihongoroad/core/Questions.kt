@@ -1,0 +1,142 @@
+package com.nihongoroad.core
+
+import kotlin.random.Random
+
+enum class QType { MEANING, READING, KANJI, GRAMMAR, LISTEN }
+
+/**
+ * 객관식 문제 하나.
+ * @param audio 읽어 줄 일본어(듣기 문제). 화면에는 prompt 대신 재생 버튼을 보여 줌.
+ */
+data class Question(
+    val type: QType,
+    val key: String,
+    val prompt: String,
+    val sub: String = "",
+    val audio: String? = null,
+    val options: List<String>,
+    val answer: Int,
+    val explain: String = "",
+)
+
+object QuestionFactory {
+    private fun hasKanji(s: String) = s.any { it.code in 0x4E00..0x9FFF || it == '々' }
+
+    /** 정답 하나와 오답 셋을 섞어 문제를 만듦. 오답 후보가 모자라면 null. */
+    private fun build(
+        type: QType, key: String, prompt: String, sub: String, audio: String?,
+        right: String, pool: Sequence<String>, explain: String, rnd: Random,
+    ): Question? {
+        val wrong = pool.filter { it != right && it.isNotBlank() }.distinct().take(3).toList()
+        if (wrong.size < 3) return null
+        val opts = (wrong + right).shuffled(rnd)
+        return Question(type, key, prompt, sub, audio, opts, opts.indexOf(right), explain)
+    }
+
+    private fun koMain(ko: String) = ko.substringBefore(';').substringBefore('/').trim()
+
+    fun meaning(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
+        val same = pool.asSequence().filter { it.pos == v.pos }.shuffled(rnd)
+        val any = pool.asSequence().shuffled(rnd)
+        return build(
+            QType.MEANING, v.id, v.w, if (v.w != v.r) v.r else "", null,
+            v.ko, (same + any).map { it.ko }.filter { koMain(it) != koMain(v.ko) },
+            "${v.w}（${v.r}）= ${v.ko}", rnd,
+        )
+    }
+
+    fun reading(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
+        if (!hasKanji(v.w)) return null
+        val n = v.r.length
+        val near = pool.asSequence().filter { kotlin.math.abs(it.r.length - n) <= 1 }.shuffled(rnd)
+        val variants = sequenceOf(
+            v.r.replace("う", ""), v.r + "う", v.r.replace("っ", ""),
+            v.r.replace("ょう", "よう"), v.r.replace("じ", "し"),
+        ).filter { it != v.r && it.isNotEmpty() }
+        return build(
+            QType.READING, v.id, v.w, "읽는 법은?", null,
+            v.r, variants.take(1) + near.map { it.r }, "${v.w} → ${v.r}（${v.ko}）", rnd,
+        )
+    }
+
+    fun kanji(k: Kanji, pool: List<Kanji>, rnd: Random): Question? = build(
+        QType.KANJI, k.id, k.k, "뜻과 음은?", null,
+        k.ko, pool.asSequence().shuffled(rnd).map { it.ko },
+        "${k.k}: ${k.ko} · 음 ${k.on.joinToString("、")} · 훈 ${k.kun.joinToString("、")}", rnd,
+    )
+
+    fun grammar(g: Grammar, drill: Drill, rnd: Random): Question {
+        val idx = drill.opts.indices.shuffled(rnd)
+        val opts = idx.map { drill.opts[it] }
+        return Question(
+            QType.GRAMMAR, Keys.grammar(g.id), drill.s, "빈칸에 알맞은 것은?", null,
+            opts, idx.indexOf(drill.a), "${g.p}: ${g.ko}\n${drill.s.replace("＿＿", "【${drill.opts[drill.a]}】")}\n${drill.ko}",
+        )
+    }
+
+    /** 듣기: 단어나 예문을 들려주고 뜻을 고름. */
+    fun listenWord(v: Vocab, pool: List<Vocab>, rnd: Random): Question? =
+        meaning(v, pool, rnd)?.let {
+            it.copy(type = QType.LISTEN, prompt = "", sub = "잘 듣고 뜻을 고르세요", audio = v.r, explain = it.explain)
+        }
+
+    fun listenSentence(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
+        if (v.ex.isBlank() || v.exko.isBlank()) return null
+        return build(
+            QType.LISTEN, v.id, "", "잘 듣고 뜻을 고르세요", v.ex,
+            v.exko, pool.asSequence().shuffled(rnd).map { it.exko }, "${v.ex}\n${v.exr}\n${v.exko}", rnd,
+        )
+    }
+
+    fun listenGrammar(g: Grammar, others: List<Grammar>, rnd: Random): Question? {
+        val e = g.ex.randomOrNull(rnd) ?: return null
+        return build(
+            QType.LISTEN, Keys.grammar(g.id), "", "잘 듣고 뜻을 고르세요", e.jp,
+            e.ko, others.asSequence().shuffled(rnd).flatMap { it.ex.asSequence() }.map { it.ko },
+            "${e.jp}\n${e.kana}\n${e.ko}", rnd,
+        )
+    }
+}
+
+/** 말하기 연습 문장. */
+data class SpeakItem(val key: String, val jp: String, val kana: String, val ko: String)
+
+object Speech {
+    fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            val t = prev; prev = cur; cur = t
+        }
+        return prev[b.length]
+    }
+
+    fun similarity(a: String, b: String): Double {
+        val m = maxOf(a.length, b.length)
+        return if (m == 0) 1.0 else 1.0 - levenshtein(a, b).toDouble() / m
+    }
+
+    /**
+     * 인식된 말과 목표 문장을 비교한 점수(0~1).
+     * 인식기는 한자로 돌려주기도 하므로 표기 그대로와 가나 읽기 둘 다 비교해서 높은 쪽을 씀.
+     * candidates: 음성 인식기가 준 후보들.
+     */
+    fun score(target: SpeakItem, candidates: List<String>): Double {
+        val t1 = Kana.normalize(target.jp)
+        val t2 = Kana.normalize(target.kana)
+        return candidates.maxOfOrNull { c ->
+            val n = Kana.normalize(c)
+            maxOf(similarity(n, t1), similarity(n, t2))
+        } ?: 0.0
+    }
+
+    const val PASS = 0.85
+}

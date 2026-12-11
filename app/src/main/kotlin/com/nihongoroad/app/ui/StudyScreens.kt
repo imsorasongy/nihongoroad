@@ -1,0 +1,355 @@
+package com.nihongoroad.app.ui
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nihongoroad.app.AppState
+import com.nihongoroad.core.Card
+import com.nihongoroad.core.Grade
+import com.nihongoroad.core.ItemKind
+import com.nihongoroad.core.Keys
+import com.nihongoroad.core.QType
+import com.nihongoroad.core.Question
+import com.nihongoroad.core.QuestionFactory
+import com.nihongoroad.core.Sessions
+import com.nihongoroad.core.SpeakItem
+import com.nihongoroad.core.Speech
+import com.nihongoroad.core.Srs
+import kotlin.random.Random
+
+/** 홈에서 여는 학습 화면 종류. */
+sealed interface Session {
+    data class Cards(val title: String, val keys: List<String>) : Session
+    data class GrammarNew(val ids: List<String>) : Session
+    data class Listening(val n: Int) : Session
+    data class Speaking(val n: Int) : Session
+    data class ReadingS(val id: String) : Session
+}
+
+@Composable
+fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
+    when (session) {
+        is Session.Cards -> CardsSession(app, session, onClose)
+        is Session.GrammarNew -> GrammarSession(app, session.ids, onClose)
+        is Session.Listening -> ListeningSession(app, session.n, onClose)
+        is Session.Speaking -> SpeakingSession(app, session.n, onClose)
+        is Session.ReadingS -> ReadingSession(app, session.id, onClose)
+    }
+}
+
+private fun intervalLabel(days: Int) = when {
+    days <= 0 -> "오늘"
+    days < 30 -> "${days}일"
+    days < 365 -> "${days / 30}달"
+    else -> "1년"
+}
+
+/** 단어·한자 카드와 문법 복습을 섞어서 하는 화면. 새 항목은 설명을 먼저 보여 줌. */
+@Composable
+fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit) {
+    val content = app.content ?: return
+    val rnd = remember { Random(System.nanoTime()) }
+    val valid = remember(s) {
+        s.keys.filter {
+            when (Keys.kind(it)) {
+                ItemKind.VOCAB -> content.vocab(it) != null
+                ItemKind.KANJI -> content.kanji(it) != null
+                ItemKind.GRAMMAR -> content.grammar(it.removePrefix("g:"))?.q?.isNotEmpty() == true
+                ItemKind.READING -> false
+            }
+        }
+    }
+    var queue by remember(s) { mutableStateOf(valid) }
+    var graded by remember(s) { mutableStateOf(setOf<String>()) }
+    var finished by remember(s) { mutableIntStateOf(0) }
+    var revealed by remember(s) { mutableStateOf(false) }
+    var round by remember(s) { mutableIntStateOf(0) }
+    val total = valid.size.coerceAtLeast(1)
+
+    SessionScaffold(app, s.title, finished.toFloat() / total, onClose) {
+        val key = queue.firstOrNull()
+        if (key == null) {
+            DoneView(s.title, listOf("${valid.size}개를 마쳤어요."), onClose)
+        } else {
+            val isNew = app.card(key) == null && key !in graded
+            fun next(g: Grade) {
+                if (key !in graded) {
+                    app.grade(key, g)
+                    graded = graded + key
+                } else if (g != Grade.AGAIN && (app.card(key)?.interval ?: 0) == 0) {
+                    // 이번에 틀렸다가 다시 맞힌 카드는 내일 다시 보도록 일정만 잡음
+                    app.grade(key, Grade.GOOD)
+                }
+                queue = queue.drop(1) + if (g == Grade.AGAIN) listOf(key) else emptyList()
+                if (g != Grade.AGAIN) finished++
+                revealed = false
+                round++
+            }
+            Text("남은 카드 ${queue.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when (Keys.kind(key)) {
+                ItemKind.VOCAB -> {
+                    val v = content.vocab(key)!!
+                    BigText(v.w)
+                    if (isNew || revealed) {
+                        LaunchedEffect(key, round) { app.tts.speak(v.r) }
+                        VocabBack(app, v)
+                        GradeButtons(app, key, isNew, ::next)
+                    } else {
+                        Text("뜻과 읽기를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { revealed = true }, modifier = Modifier.fillMaxWidth()) { Text("정답 보기") }
+                    }
+                }
+                ItemKind.KANJI -> {
+                    val k = content.kanji(key)!!
+                    BigText(k.k)
+                    if (isNew || revealed) {
+                        KanjiBack(app, k)
+                        GradeButtons(app, key, isNew, ::next)
+                    } else {
+                        Text("훈음과 읽기를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { revealed = true }, modifier = Modifier.fillMaxWidth()) { Text("정답 보기") }
+                    }
+                }
+                else -> {
+                    val g = content.grammar(key.removePrefix("g:"))!!
+                    val q = remember(key, round) { Sessions.grammarReview(g, rnd)!! }
+                    Text("${g.p}  ${g.ko}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    QuestionView(app, q) { ok -> next(if (ok) Grade.GOOD else Grade.AGAIN) }
+                    var show by remember(key, round) { mutableStateOf(false) }
+                    TextButton(onClick = { show = !show }) { Text(if (show) "설명 숨기기" else "문법 설명 보기") }
+                    if (show) GrammarLesson(app, g)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeButtons(app: AppState, key: String, isNew: Boolean, onGrade: (Grade) -> Unit) {
+    if (isNew) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onGrade(Grade.AGAIN) }, modifier = Modifier.weight(1f)) { Text("한 번 더") }
+            Button(onClick = { onGrade(Grade.GOOD) }, modifier = Modifier.weight(1f)) { Text("외웠어요") }
+            FilledTonalButton(onClick = { onGrade(Grade.EASY) }, modifier = Modifier.weight(1f)) { Text("이미 알아요") }
+        }
+        return
+    }
+    val base = app.card(key) ?: Card(key)
+    val t = app.today()
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(Grade.AGAIN to "다시", Grade.HARD to "어려움", Grade.GOOD to "알맞음", Grade.EASY to "쉬움").forEach { (g, label) ->
+            val days = Srs.review(base, g, t).interval
+            val colors = if (g == Grade.AGAIN) ButtonDefaults.buttonColors(containerColor = Bad) else ButtonDefaults.buttonColors()
+            Button(onClick = { onGrade(g) }, modifier = Modifier.weight(1f), colors = colors, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
+                Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                    Text(label, fontSize = 14.sp)
+                    Text(intervalLabel(days), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 새 문법: 설명 → 연습 문제 → 다음 문법. */
+@Composable
+fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
+    val content = app.content ?: return
+    val items = remember(ids) { ids.mapNotNull { content.grammar(it) } }
+    val rnd = remember { Random(System.nanoTime()) }
+    var gi by remember { mutableIntStateOf(0) }
+    var step by remember { mutableIntStateOf(0) } // 0 = 설명, 1.. = 연습 문제
+    var right by remember { mutableIntStateOf(0) }
+    val total = items.size.coerceAtLeast(1)
+
+    SessionScaffold(app, "새 문법", gi.toFloat() / total, onClose) {
+        val g = items.getOrNull(gi)
+        if (g == null) {
+            DoneView("새 문법", listOf("${items.size}개를 익혔어요. 내일부터 복습에 나와요."), onClose)
+        } else if (step == 0) {
+            Text("${gi + 1} / ${items.size}", style = MaterialTheme.typography.labelMedium)
+            GrammarLesson(app, g)
+            Button(onClick = { step = 1 }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (g.q.isEmpty()) "다음" else "연습 문제 풀기")
+            }
+        } else {
+            val drill = g.q.getOrNull(step - 1)
+            if (drill == null) {
+                val grade = when {
+                    g.q.isEmpty() || right == g.q.size -> Grade.GOOD
+                    right * 2 >= g.q.size -> Grade.HARD
+                    else -> Grade.AGAIN
+                }
+                LaunchedEffect(gi) {
+                    app.grade(Keys.grammar(g.id), grade)
+                    gi++; step = 0; right = 0
+                }
+            } else {
+                val q = remember(g.id, step) { QuestionFactory.grammar(g, drill, rnd) }
+                Text("${g.p} · 연습 ${step}/${g.q.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                QuestionView(app, q) { ok ->
+                    if (ok) right++
+                    step++
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ListeningSession(app: AppState, n: Int, onClose: () -> Unit) {
+    val content = app.content ?: return
+    val qs = remember { Sessions.listening(content, app.settings, app.progress(), n, Random(System.nanoTime())) }
+    var i by remember { mutableIntStateOf(0) }
+    var right by remember { mutableIntStateOf(0) }
+    SessionScaffold(app, "듣기", i.toFloat() / qs.size.coerceAtLeast(1), onClose) {
+        val q = qs.getOrNull(i)
+        if (q == null) {
+            DoneView("듣기", listOf("${qs.size}문제 중 ${right}개 맞혔어요."), onClose)
+        } else {
+            Text("${i + 1} / ${qs.size}", style = MaterialTheme.typography.labelMedium)
+            QuestionView(app, q) { ok ->
+                if (ok) right++
+                app.log(AppState.LOG_LISTEN)
+                i++
+            }
+        }
+    }
+}
+
+@Composable
+fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
+    val content = app.content ?: return
+    val context = LocalContext.current
+    val items = remember { Sessions.speaking(content, app.settings, app.progress(), n, Random(System.nanoTime())) }
+    var i by remember { mutableIntStateOf(0) }
+    var heard by remember { mutableStateOf<List<String>?>(null) }
+    var noRecognizer by remember { mutableStateOf(false) }
+    var passed by remember { mutableIntStateOf(0) }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val list = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        if (res.resultCode == Activity.RESULT_OK && !list.isNullOrEmpty()) heard = list
+    }
+    fun listen() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "일본어로 말해 보세요")
+        }
+        try {
+            launcher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            noRecognizer = true
+        }
+    }
+    fun next(ok: Boolean) {
+        if (ok) passed++
+        app.log(AppState.LOG_SPEAK)
+        heard = null
+        i++
+    }
+
+    SessionScaffold(app, "말하기", i.toFloat() / items.size.coerceAtLeast(1), onClose) {
+        val item: SpeakItem? = items.getOrNull(i)
+        if (item == null) {
+            DoneView("말하기", listOf("${items.size}문장 중 ${passed}문장을 잘 말했어요."), onClose)
+        } else {
+            Text("${i + 1} / ${items.size}", style = MaterialTheme.typography.labelMedium)
+            Text(item.ko, style = MaterialTheme.typography.titleMedium)
+            InfoCard {
+                Text(item.jp, fontSize = 22.sp, lineHeight = 32.sp)
+                ReadingLine(item.kana)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SpeakButton(app, item.jp, "먼저 듣기")
+            }
+            val h = heard
+            if (h == null) {
+                if (!noRecognizer) {
+                    Button(onClick = { listen() }, modifier = Modifier.fillMaxWidth()) { Text("말하기 시작", fontSize = 18.sp) }
+                    TextButton(onClick = { next(false) }) { Text("건너뛰기") }
+                } else {
+                    Text("이 폰에서 음성 인식을 쓸 수 없어요. 소리 내어 따라 읽고 스스로 평가해 주세요.", color = MaterialTheme.colorScheme.error)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { next(false) }, modifier = Modifier.weight(1f)) { Text("다시 연습할게요") }
+                        Button(onClick = { next(true) }, modifier = Modifier.weight(1f)) { Text("잘 말했어요") }
+                    }
+                }
+            } else {
+                val score = Speech.score(item, h)
+                val ok = score >= Speech.PASS
+                Text("들린 말: ${h.first()}")
+                Text(
+                    "${(score * 100).toInt()}점 · " + if (ok) "잘했어요" else "조금 더 또렷하게 말해 보세요",
+                    color = if (ok) Good else Bad, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { listen() }, modifier = Modifier.weight(1f)) { Text("다시 말하기") }
+                    Button(onClick = { next(ok) }, modifier = Modifier.weight(1f)) { Text("다음") }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val probe = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        if (context.packageManager.queryIntentActivities(probe, 0).isEmpty()) noRecognizer = true
+    }
+}
+
+@Composable
+fun ReadingSession(app: AppState, id: String, onClose: () -> Unit) {
+    val content = app.content ?: return
+    val r = content.reading(id) ?: return
+    var step by remember { mutableIntStateOf(0) }
+    var right by remember { mutableIntStateOf(0) }
+    var showText by remember { mutableStateOf(false) }
+    SessionScaffold(app, "독해", step.toFloat() / (r.qs.size + 1), onClose) {
+        if (step == 0) {
+            ReadingBody(app, r)
+            Button(onClick = { step = 1 }, modifier = Modifier.fillMaxWidth()) { Text("문제 풀기") }
+        } else {
+            val rq = r.qs.getOrNull(step - 1)
+            if (rq == null) {
+                LaunchedEffect(id) { app.markReadingDone(id) }
+                DoneView("독해", listOf("${r.qs.size}문제 중 ${right}개 맞혔어요."), onClose)
+            } else {
+                Text("문제 $step / ${r.qs.size}", style = MaterialTheme.typography.labelMedium)
+                Text(rq.q, style = MaterialTheme.typography.titleMedium)
+                val q = remember(id, step) {
+                    Question(QType.MEANING, Keys.reading(id), "", "", null, rq.opts, rq.a)
+                }
+                QuestionView(app, q) { ok -> if (ok) right++; step++; showText = false }
+                TextButton(onClick = { showText = !showText }) { Text(if (showText) "본문 숨기기" else "본문 다시 보기") }
+                if (showText) ReadingBody(app, r)
+            }
+        }
+    }
+}
