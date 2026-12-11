@@ -60,8 +60,8 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
     val paceKind = when (session) {
         is Session.Cards -> when (session.title) {
             "복습" -> "review"
-            "새 단어" -> "vocab"
-            "새 한자" -> "kanji"
+            "단어" -> "vocab"
+            "한자" -> "kanji"
             else -> null
         }
         is Session.GrammarNew -> "grammar"
@@ -206,10 +206,10 @@ fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
     var right by remember { mutableIntStateOf(0) }
     val total = items.size.coerceAtLeast(1)
 
-    SessionScaffold(app, "새 문법", gi.toFloat() / total, onClose) {
+    SessionScaffold(app, "문법", gi.toFloat() / total, onClose) {
         val g = items.getOrNull(gi)
         if (g == null) {
-            DoneView("새 문법", listOf("${items.size}개를 익혔어요. 내일부터 복습에 나와요."), onClose)
+            DoneView("문법", listOf("${items.size}개를 익혔어요. 내일부터 복습에 나와요."), onClose)
         } else if (step == 0) {
             Text("${gi + 1} / ${items.size}", style = MaterialTheme.typography.labelMedium)
             GrammarLesson(app, g)
