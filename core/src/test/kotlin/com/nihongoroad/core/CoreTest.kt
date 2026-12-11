@@ -77,7 +77,9 @@ class ContentTest {
             assertTrue(c.kanji.size > 50, "$lv kanji")
             assertTrue(c.grammar.size > 50, "$lv grammar")
             assertEquals(12, c.reading.size)
+            assertEquals(20, c.dialogue.size, "$lv dialogue")
         }
+        assertEquals(100, content.allDialogue.size)
         assertEquals(7640, content.allVocab.size)
         assertEquals(2041, content.allKanji.size)
         assertEquals(651, content.allGrammar.size)
@@ -97,6 +99,48 @@ class ContentTest {
         }
         for (r in content.allReading) for (q in r.qs) assertTrue(q.a in q.opts.indices, r.id)
         for (v in content.allVocab) assertTrue(v.r.all { Kana.isKana(it) || it == '〜' }, "${v.id}")
+    }
+
+    @Test fun dialoguesAreWellFormed() {
+        assertEquals(content.allDialogue.size, content.allDialogue.map { it.id }.toSet().size)
+        val kanjiOrDigit = Regex("[\\u4E00-\\u9FFF々0-9０-９]")
+        for (lv in Level.entries) for (d in content[lv].dialogue) {
+            assertTrue(d.id.startsWith("${lv.label}-D"), d.id)
+            assertEquals(2, d.sp.size, d.id)
+            assertTrue(d.sp.all { it.g == "m" || it.g == "f" }, "${d.id} voice")
+            assertTrue(d.me in 0..1, d.id)
+            assertTrue(d.ln.size >= 6, "${d.id} lines ${d.ln.size}")
+            assertTrue(d.ln.count { it.s == d.me } >= 3, "${d.id} my lines")
+            for (l in d.ln) {
+                assertTrue(l.s in 0..1, d.id)
+                assertTrue(l.jp.isNotBlank() && l.kana.isNotBlank() && l.ko.isNotBlank(), "${d.id} empty: $l")
+                assertTrue(!kanjiOrDigit.containsMatchIn(l.kana), "${d.id} kana: ${l.kana}")
+            }
+            assertTrue(d.qs.size in 2..3, "${d.id} qs")
+            for (q in d.qs) {
+                assertEquals(4, q.opts.size, d.id)
+                assertTrue(q.a in 0..3, d.id)
+            }
+        }
+    }
+
+    @Test fun thirtyMinutesAlternatesReadingAndDialogue() {
+        val s = Settings(minutes = 30, level = Level.N3)
+        val even = Planner.plan(content, s, Progress(), 1000)
+        val odd = Planner.plan(content, s, Progress(), 1001)
+        assertEquals(1, even.reading.size); assertEquals(0, even.dialogue.size)
+        assertEquals(0, odd.reading.size); assertEquals(1, odd.dialogue.size)
+        assertTrue(odd.dialogue.all { content.levelOf(Keys.dialogue(it.id)) == Level.N3 })
+        assertTrue(odd.estimateMinutes <= 30, "est ${odd.estimateMinutes}")
+        // 한 시간이면 둘 다
+        val hour = Planner.plan(content, s.copy(minutes = 60), Progress(), 1001)
+        assertEquals(1, hour.reading.size); assertEquals(1, hour.dialogue.size)
+        // 끝낸 대화는 다시 계획에 넣지 않음
+        val done = Progress(doneDialogues = setOf(Keys.dialogue(odd.dialogue.first().id)))
+        assertTrue(Planner.plan(content, s, done, 1001).dialogue.none { it.id == odd.dialogue.first().id })
+        // 다 끝냈어도 더 연습할 대화는 나옴
+        val all = Progress(doneDialogues = content.allDialogue.map { Keys.dialogue(it.id) }.toSet())
+        assertNotNull(Sessions.nextDialogue(content, s, all, Random(1)))
     }
 
     @Test fun planRespectsQuotaAndLevel() {
@@ -180,6 +224,33 @@ class ContentTest {
             assertTrue(ls.size >= 8, "$lv listening ${ls.size}")
             assertTrue(ls.all { it.audio != null && it.options.size == 4 })
         }
+    }
+
+    @Test fun listeningAndSpeakingFollowLevelAndVary() {
+        // N5 단어·문법을 다 배운 사람이 학습 레벨을 N3로 바꾼 경우
+        val n5 = content[Level.N5]
+        val cards = (n5.vocab.map { it.id } + n5.grammar.map { Keys.grammar(it.id) }).associateWith { Card(it, due = 99999) }
+        val progress = Progress(cards = cards)
+        val n3 = Settings(level = Level.N3)
+
+        val ls = Sessions.listening(content, n3, progress, 10, Random(1))
+        assertEquals(10, ls.size)
+        assertTrue(ls.all { content.levelOf(it.key) == Level.N3 }, "listening level")
+        val sp = Sessions.speaking(content, n3, progress, 8, Random(1))
+        assertEquals(8, sp.size)
+        assertTrue(sp.all { content.levelOf(it.key) == Level.N3 }, "speaking level")
+
+        // 배운 게 없어도 매번 같은 앞부분만 나오지 않음
+        val a = Sessions.listening(content, n3, Progress(), 10, Random(1)).map { it.key }
+        val b = Sessions.listening(content, n3, Progress(), 10, Random(2)).map { it.key }
+        assertTrue(a != b, "listening varies")
+        val c = Sessions.speaking(content, n3, Progress(), 8, Random(1)).map { it.jp }.toSet()
+        val d = Sessions.speaking(content, n3, Progress(), 8, Random(2)).map { it.jp }.toSet()
+        assertTrue(c != d, "speaking varies")
+
+        // 아래 레벨 포함이면 아래에서 배운 것을 먼저 씀
+        val lower = Sessions.listening(content, n3.copy(includeLower = true), progress, 10, Random(1))
+        assertTrue(lower.all { content.levelOf(it.key) == Level.N5 }, "include lower")
     }
 
     @Test fun placementPerfectReachesN1AndZeroStaysN5() {

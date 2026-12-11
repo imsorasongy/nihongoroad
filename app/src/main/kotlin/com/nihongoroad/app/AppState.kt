@@ -73,12 +73,14 @@ class AppState(private val context: Context) {
         val log = store.logsSince(today())[today()].orEmpty()
         return Progress(
             cards = HashMap(cards),
-            doneReadings = HashSet(done),
+            doneReadings = done.filterTo(HashSet()) { !it.startsWith("d:") },
+            doneDialogues = done.filterTo(HashSet()) { it.startsWith("d:") },
             newToday = mapOf(
                 ItemKind.VOCAB to (log[LOG_NEW_V] ?: 0),
                 ItemKind.KANJI to (log[LOG_NEW_K] ?: 0),
                 ItemKind.GRAMMAR to (log[LOG_NEW_G] ?: 0),
                 ItemKind.READING to (log[LOG_READ] ?: 0),
+                ItemKind.DIALOGUE to (log[LOG_DIALOGUE] ?: 0),
             ),
             reviewsToday = log[LOG_REVIEW] ?: 0,
             listeningToday = log[LOG_LISTEN] ?: 0,
@@ -110,7 +112,7 @@ class AppState(private val context: Context) {
     private val paceKeys = HashSet<String>()
     private var paceCount = 0
 
-    /** 학습 화면을 열 때. kind: vocab, kanji, grammar, review, listen, speak, read. */
+    /** 학습 화면을 열 때. kind: vocab, kanji, grammar, review, listen, speak, read, dialogue. */
     fun beginPace(kind: String) {
         paceKind = kind
         paceStart = System.currentTimeMillis()
@@ -142,7 +144,7 @@ class AppState(private val context: Context) {
                 ItemKind.VOCAB -> log(LOG_NEW_V)
                 ItemKind.KANJI -> log(LOG_NEW_K)
                 ItemKind.GRAMMAR -> log(LOG_NEW_G)
-                ItemKind.READING -> {}
+                ItemKind.READING, ItemKind.DIALOGUE -> {}
             }
         } else {
             log(LOG_REVIEW)
@@ -166,6 +168,19 @@ class AppState(private val context: Context) {
     }
 
     fun isReadingDone(id: String) = Keys.reading(id) in done
+
+    /** 대화 하나를 끝냄. 처음 끝낸 대화만 오늘 한 양에 셈(다시 연습한 것은 시간만 기록). */
+    fun markDialogueDone(id: String) {
+        val key = Keys.dialogue(id)
+        if (paceKind == "dialogue") paceCount += Pace.dialogueBase(content?.levelOf(key)).toInt()
+        if (done.add(key)) {
+            store.markDone(key, today())
+            log(LOG_DIALOGUE)
+        }
+        version++
+    }
+
+    fun isDialogueDone(id: String) = Keys.dialogue(id) in done
 
     fun log(kind: String, n: Int = 1) {
         if (paceKind != null && (kind == LOG_LISTEN || kind == LOG_SPEAK)) paceCount += n
@@ -231,8 +246,9 @@ class AppState(private val context: Context) {
         const val LOG_READ = "read"
         const val LOG_LISTEN = "listen"
         const val LOG_SPEAK = "speak"
+        const val LOG_DIALOGUE = "dlg"
         const val LOG_SECONDS = "sec"
         const val PACE_WINDOW_DAYS = 14
-        val PACE_KINDS = listOf("vocab", "kanji", "grammar", "review", "listen", "speak", "read")
+        val PACE_KINDS = listOf("vocab", "kanji", "grammar", "review", "listen", "speak", "read", "dialogue")
     }
 }

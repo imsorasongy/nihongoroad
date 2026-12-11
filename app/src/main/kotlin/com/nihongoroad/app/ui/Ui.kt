@@ -53,6 +53,7 @@ object Brand {
     val Listen = Color(0xFF0D9488)
     val Speak = Color(0xFFEA580C)
     val Read = Color(0xFF475569)
+    val Dialogue = Color(0xFFDB2777)
     val Right = Color(0xFF1F8A4C)
     val Wrong = Color(0xFFC93A2B)
 }

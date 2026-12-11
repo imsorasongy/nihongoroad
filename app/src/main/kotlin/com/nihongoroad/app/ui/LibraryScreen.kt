@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
+import com.nihongoroad.core.Dialogue
 import com.nihongoroad.core.Grammar
 import com.nihongoroad.core.Kana
 import com.nihongoroad.core.Kanji
@@ -55,6 +56,7 @@ sealed interface Detail {
     data class K(val k: Kanji) : Detail
     data class G(val g: Grammar) : Detail
     data class R(val r: Reading) : Detail
+    data class D(val d: Dialogue) : Detail
 }
 
 @Composable
@@ -72,7 +74,8 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
             0 -> c.vocab.map { Row4(it.id, it.w, if (it.w != it.r) it.r else "", it.ko, it) }
             1 -> c.kanji.map { Row4(it.id, it.k, (it.on + it.kun).take(3).joinToString("、"), it.ko, it) }
             2 -> c.grammar.map { Row4(Keys.grammar(it.id), it.p, "${it.u}과", it.ko, it) }
-            else -> c.reading.map { Row4(Keys.reading(it.id), it.t, "", "${it.qs.size}문제", it) }
+            3 -> c.reading.map { Row4(Keys.reading(it.id), it.t, "", "${it.qs.size}문제", it) }
+            else -> c.dialogue.map { Row4(Keys.dialogue(it.id), it.t, it.sp.joinToString(" · ") { s -> s.ko }, it.ln.first().jp, it) }
         }
     }
     val rows = remember(all, query) {
@@ -82,7 +85,7 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
             all.filter { it.main.contains(q) || it.sub.contains(hq) || it.ko.contains(q) || it.main.contains(hq) }
         }
     }
-    val learnedCount = remember(all, v) { all.count { status(app, it.key) in setOf("익힘", "탄탄", "읽음") } }
+    val learnedCount = remember(all, v) { all.count { status(app, it.key) in setOf("익힘", "탄탄", "읽음", "연습함") } }
     val studying = remember(all, v) { all.count { status(app, it.key) == "학습 중" } }
 
     LazyColumn(Modifier.fillMaxSize().background(p.bg).padding(pad), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -91,7 +94,7 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
                 Text("라이브러리", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
                 // 단어·한자·문법·독해 탭
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.track).padding(4.dp)) {
-                    listOf("단어", "한자", "문법", "독해").forEachIndexed { i, t ->
+                    listOf("단어", "한자", "문법", "독해", "대화").forEachIndexed { i, t ->
                         val on = tab == i
                         Box(
                             Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) p.card else Color.Transparent)
@@ -110,7 +113,7 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (tab == 3) "${rows.size}편 · 읽음 $learnedCount" else "${rows.size}개 · 익힘 $learnedCount · 학습 중 $studying",
+                    if (tab == 3) "${rows.size}편 · 읽음 $learnedCount" else if (tab == 4) "${rows.size}개 · 연습함 $learnedCount" else "${rows.size}개 · 익힘 $learnedCount · 학습 중 $studying",
                     fontSize = 12.sp, color = p.sub, modifier = Modifier.padding(horizontal = 6.dp),
                 )
             }
@@ -123,7 +126,8 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
                             is Vocab -> Detail.V(x)
                             is Kanji -> Detail.K(x)
                             is Grammar -> Detail.G(x)
-                            else -> Detail.R(x as Reading)
+                            is Reading -> Detail.R(x)
+                            else -> Detail.D(x as Dialogue)
                         }
                     )
                 }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -147,7 +151,7 @@ private fun StatusTag(s: String) {
     if (s.isEmpty()) return
     val (bg, fg) = when (s) {
         "탄탄" -> Brand.Navy.copy(alpha = 0.11f) to Brand.Navy
-        "익힘", "읽음" -> Brand.Right.copy(alpha = 0.12f) to Brand.Right
+        "익힘", "읽음", "연습함" -> Brand.Right.copy(alpha = 0.12f) to Brand.Right
         else -> Color(0xFF5B6475).copy(alpha = 0.12f) to Color(0xFF5B6475)
     }
     Text(s, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg,
@@ -156,6 +160,7 @@ private fun StatusTag(s: String) {
 
 private fun status(app: AppState, key: String): String {
     if (key.startsWith("r:")) return if (app.isReadingDone(key.removePrefix("r:"))) "읽음" else ""
+    if (key.startsWith("d:")) return if (app.isDialogueDone(key.removePrefix("d:"))) "연습함" else ""
     val c = app.card(key) ?: return ""
     return when {
         c.mature -> "탄탄"
@@ -171,6 +176,7 @@ fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
         is Detail.K -> "한자"
         is Detail.G -> "문법"
         is Detail.R -> "독해"
+        is Detail.D -> "대화"
     }
     SessionScaffold(app, title, null, onClose) {
         when (d) {
@@ -178,6 +184,7 @@ fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
             is Detail.K -> { BigText(d.k.k); KanjiBack(app, d.k) }
             is Detail.G -> GrammarLesson(app, d.g)
             is Detail.R -> ReadingBody(app, d.r)
+            is Detail.D -> DialogueDetail(app, d.d)
         }
         app.content?.levelOf(
             when (d) {
@@ -185,6 +192,7 @@ fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
                 is Detail.K -> d.k.id
                 is Detail.G -> Keys.grammar(d.g.id)
                 is Detail.R -> Keys.reading(d.r.id)
+                is Detail.D -> Keys.dialogue(d.d.id)
             }
         )?.let { lv: Level -> Text("JLPT ${lv.label}", style = MaterialTheme.typography.labelMedium) }
     }

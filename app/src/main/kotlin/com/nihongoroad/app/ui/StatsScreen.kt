@@ -140,7 +140,7 @@ fun StatsScreen(app: AppState, pad: PaddingValues) {
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "단어 ${s.vocabLearned}/${s.vocabTotal} · 한자 ${s.kanjiLearned}/${s.kanjiTotal} · 문법 ${s.grammarLearned}/${s.grammarTotal} · 독해 ${s.readingDone}/${s.readingTotal}",
+                        "단어 ${s.vocabLearned}/${s.vocabTotal} · 한자 ${s.kanjiLearned}/${s.kanjiTotal} · 문법 ${s.grammarLearned}/${s.grammarTotal} · 독해 ${s.readingDone}/${s.readingTotal} · 대화 ${s.dialogueDone}/${s.dialogueTotal}",
                         fontSize = 11.sp, color = p.sub,
                     )
                 }

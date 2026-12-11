@@ -68,6 +68,29 @@ data class Reading(
     val qs: List<ReadingQ> = emptyList(),
 )
 
+/** 대화에 나오는 사람. n: 일본어 이름표, ko: 한국어 이름표, g: 목소리("m" 남, "f" 여). */
+@Serializable
+data class Speaker(val n: String, val ko: String, val g: String = "f")
+
+/** 대화 한 줄. s: 말하는 사람(sp의 번호). */
+@Serializable
+data class Line(val s: Int, val jp: String, val kana: String, val ko: String)
+
+/**
+ * 두 사람의 대화. 듣고 문제를 푼 뒤, 한 사람 역할을 맡아 말해 봄.
+ * me: 학습자가 기본으로 맡는 사람 번호.
+ */
+@Serializable
+data class Dialogue(
+    val id: String,
+    val t: String,
+    val sit: String = "",
+    val sp: List<Speaker>,
+    val me: Int = 1,
+    val ln: List<Line>,
+    val qs: List<ReadingQ> = emptyList(),
+)
+
 /** 한 레벨의 모든 학습 내용. */
 data class LevelContent(
     val level: Level,
@@ -75,6 +98,7 @@ data class LevelContent(
     val kanji: List<Kanji>,
     val grammar: List<Grammar>,
     val reading: List<Reading>,
+    val dialogue: List<Dialogue> = emptyList(),
 )
 
 /** 앱 전체 내용. */
@@ -85,6 +109,7 @@ class Content(val levels: Map<Level, LevelContent>) {
     val allKanji: List<Kanji> by lazy { Level.entries.flatMap { levels[it]?.kanji.orEmpty() } }
     val allGrammar: List<Grammar> by lazy { Level.entries.flatMap { levels[it]?.grammar.orEmpty() } }
     val allReading: List<Reading> by lazy { Level.entries.flatMap { levels[it]?.reading.orEmpty() } }
+    val allDialogue: List<Dialogue> by lazy { Level.entries.flatMap { levels[it]?.dialogue.orEmpty() } }
 
     private val levelOfKey: Map<String, Level> by lazy {
         buildMap {
@@ -93,6 +118,7 @@ class Content(val levels: Map<Level, LevelContent>) {
                 c.kanji.forEach { put(it.id, lv) }
                 c.grammar.forEach { put(Keys.grammar(it.id), lv) }
                 c.reading.forEach { put(Keys.reading(it.id), lv) }
+                c.dialogue.forEach { put(Keys.dialogue(it.id), lv) }
             }
         }
     }
@@ -100,24 +126,28 @@ class Content(val levels: Map<Level, LevelContent>) {
     private val kanjiById by lazy { allKanji.associateBy { it.id } }
     private val grammarById by lazy { allGrammar.associateBy { it.id } }
     private val readingById by lazy { allReading.associateBy { it.id } }
+    private val dialogueById by lazy { allDialogue.associateBy { it.id } }
 
     fun levelOf(key: String): Level? = levelOfKey[key]
     fun vocab(id: String) = vocabById[id]
     fun kanji(id: String) = kanjiById[id]
     fun grammar(id: String) = grammarById[id]
     fun reading(id: String) = readingById[id]
+    fun dialogue(id: String) = dialogueById[id]
 }
 
 /** 진도 저장에 쓰는 항목 키. 단어와 한자는 내용 id를 그대로 씀(v:…, k:…). */
 object Keys {
     fun grammar(id: String) = "g:$id"
     fun reading(id: String) = "r:$id"
+    fun dialogue(id: String) = "d:$id"
     fun kind(key: String): ItemKind = when (key.substringBefore(':')) {
         "v" -> ItemKind.VOCAB
         "k" -> ItemKind.KANJI
         "g" -> ItemKind.GRAMMAR
+        "d" -> ItemKind.DIALOGUE
         else -> ItemKind.READING
     }
 }
 
-enum class ItemKind { VOCAB, KANJI, GRAMMAR, READING }
+enum class ItemKind { VOCAB, KANJI, GRAMMAR, READING, DIALOGUE }

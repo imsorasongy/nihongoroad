@@ -49,6 +49,8 @@ import com.nihongoroad.app.R
 import com.nihongoroad.core.ItemKind
 import com.nihongoroad.core.Keys
 import com.nihongoroad.core.Planner
+import com.nihongoroad.core.Sessions
+import kotlin.random.Random
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -64,6 +66,7 @@ private object HomeColors {
     val Listen = Color(0xFF0D9488)
     val Speak = Color(0xFFEA580C)
     val Read = Color(0xFF475569)
+    val Dialogue = Color(0xFFDB2777)
 }
 
 private class HomePalette(val bg: Color, val card: Color, val ink: Color, val sub: Color, val track: Color, val line: Color)
@@ -131,6 +134,10 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
         Area("말하기", "口", HomeColors.Speak, progress.speakingToday, plan.speaking) {
             val left = plan.speaking - progress.speakingToday
             Session.Speaking(if (left > 0) left else 5)
+        },
+        Area("대화", "話", HomeColors.Dialogue, newDone(ItemKind.DIALOGUE), newDone(ItemKind.DIALOGUE) + plan.dialogue.size) {
+            val d = plan.dialogue.firstOrNull() ?: Sessions.nextDialogue(content, settings, progress, Random(System.nanoTime()))
+            d?.let { Session.DialogueS(it.id) }
         },
         Area("독해", "読", HomeColors.Read, newDone(ItemKind.READING), newDone(ItemKind.READING) + plan.reading.size) {
             val r = plan.reading.firstOrNull() ?: Planner.levelOrder(settings).asSequence()

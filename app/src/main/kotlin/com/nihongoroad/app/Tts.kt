@@ -19,7 +19,11 @@ class Tts(context: Context) {
     /** 지금 읽고 있는지. 화면의 입 모양 움직임에 씀. */
     var speaking by mutableStateOf(false)
         private set
+    /** 대화를 읽는 중이면 지금 읽는 줄 번호, 아니면 -1. */
+    var lineIndex by mutableStateOf(-1)
+        private set
     private var lastId = ""
+    private var lineStamp = ""
 
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         if (status == TextToSpeech.SUCCESS) onReady()
@@ -30,17 +34,55 @@ class Tts(context: Context) {
         missingData = r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED
         ready = !missingData
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) { speaking = true }
-            override fun onDone(id: String?) { if (id == lastId) speaking = false }
+            override fun onStart(id: String?) {
+                speaking = true
+                // 대화 줄 id: L{묶음}-{줄 번호}-{조각}
+                if (id != null && lineStamp.isNotEmpty() && id.startsWith(lineStamp)) {
+                    lineIndex = id.removePrefix(lineStamp).substringBefore('-').toIntOrNull() ?: -1
+                }
+            }
+            override fun onDone(id: String?) { if (id == lastId) { speaking = false; lineIndex = -1 } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { speaking = false }
-            override fun onStop(id: String?, interrupted: Boolean) { speaking = false }
+            override fun onError(id: String?) { speaking = false; lineIndex = -1 }
+            override fun onStop(id: String?, interrupted: Boolean) { speaking = false; lineIndex = -1 }
         })
     }
 
-    fun speak(text: String, flush: Boolean = true) {
-        if (!ready || text.isBlank()) return
+    /**
+     * 대화 여러 줄을 이어서 읽음. 줄마다 목소리 높낮이를 바꿔 두 사람을 구분함.
+     * lines: (일본어, 높낮이) 목록. 읽는 동안 lineIndex가 지금 줄 번호가 됨.
+     * first: 이 번호의 줄부터 읽음.
+     */
+    fun speakLines(lines: List<Pair<String, Float>>, first: Int = 0) {
+        if (!ready || lines.isEmpty()) return
         tts.setSpeechRate(rate)
+        val stamp = "L${System.nanoTime()}-"
+        lineStamp = stamp
+        var flushed = false
+        val max = TextToSpeech.getMaxSpeechInputLength() - 10
+        for (i in first until lines.size) {
+            val (text, pitch) = lines[i]
+            if (text.isBlank()) continue
+            tts.setPitch(pitch)
+            val parts = if (text.length <= max) listOf(text) else text.split(Regex("(?<=[。！？\\n])")).filter { it.isNotBlank() }
+            parts.forEachIndexed { j, p ->
+                val id = "$stamp$i-$j"
+                lastId = id
+                tts.speak(p, if (!flushed) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+                flushed = true
+            }
+            // 줄 사이에 잠깐 쉼
+            if (i < lines.lastIndex) tts.playSilentUtterance(350, TextToSpeech.QUEUE_ADD, "$stamp$i-gap")
+        }
+        tts.setPitch(1.0f)
+    }
+
+    fun speak(text: String, flush: Boolean = true, pitch: Float = 1.0f) {
+        if (!ready || text.isBlank()) return
+        lineStamp = ""
+        lineIndex = -1
+        tts.setSpeechRate(rate)
+        tts.setPitch(pitch)
         val max = TextToSpeech.getMaxSpeechInputLength() - 10
         val parts = if (text.length <= max) listOf(text) else text.split(Regex("(?<=[。！？\\n])")).filter { it.isNotBlank() }
         val stamp = System.nanoTime()
@@ -50,9 +92,10 @@ class Tts(context: Context) {
             if (i == parts.lastIndex) lastId = id
             tts.speak(p, mode, null, id)
         }
+        tts.setPitch(1.0f)
     }
 
-    fun stop() { if (ready) tts.stop(); speaking = false }
+    fun stop() { if (ready) tts.stop(); speaking = false; lineIndex = -1 }
 
     fun shutdown() { tts.shutdown() }
 }

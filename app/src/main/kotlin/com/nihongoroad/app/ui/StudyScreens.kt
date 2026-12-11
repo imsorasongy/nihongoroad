@@ -62,6 +62,7 @@ sealed interface Session {
     data class Listening(val n: Int) : Session
     data class Speaking(val n: Int) : Session
     data class ReadingS(val id: String) : Session
+    data class DialogueS(val id: String) : Session
 }
 
 @Composable
@@ -78,6 +79,7 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         is Session.Listening -> "listen"
         is Session.Speaking -> "speak"
         is Session.ReadingS -> "read"
+        is Session.DialogueS -> "dialogue"
     }
     DisposableEffect(session) {
         if (paceKind != null) app.beginPace(paceKind)
@@ -89,6 +91,7 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         is Session.Listening -> ListeningSession(app, session.n, onClose)
         is Session.Speaking -> SpeakingSession(app, session.n, onClose)
         is Session.ReadingS -> ReadingSession(app, session.id, onClose)
+        is Session.DialogueS -> DialogueSession(app, session.id, onClose)
     }
 }
 
@@ -110,7 +113,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit) {
                 ItemKind.VOCAB -> content.vocab(it) != null
                 ItemKind.KANJI -> content.kanji(it) != null
                 ItemKind.GRAMMAR -> content.grammar(it.removePrefix("g:"))?.q?.isNotEmpty() == true
-                ItemKind.READING -> false
+                ItemKind.READING, ItemKind.DIALOGUE -> false
             }
         }
     }
