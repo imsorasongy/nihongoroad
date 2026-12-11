@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
 import com.nihongoroad.app.R
+import com.nihongoroad.app.Tts
+import com.nihongoroad.core.Lip
+import com.nihongoroad.core.Viseme
 import kotlinx.coroutines.delay
 
 /** 앱 전체에서 쓰는 색. 남색이 기본, 주홍이 포인트, 영역마다 색 하나. */
@@ -138,28 +142,47 @@ fun SegmentRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mo
     }
 }
 
+/** 입 모양별 얼굴 그림. */
+private fun mouthRes(v: Viseme): Int = when (v) {
+    Viseme.N -> R.drawable.seong_face
+    Viseme.A -> R.drawable.seong_face_a
+    Viseme.I -> R.drawable.seong_face_i
+    Viseme.U -> R.drawable.seong_face_u
+    Viseme.E -> R.drawable.seong_face_e
+    Viseme.O -> R.drawable.seong_face_o
+}
+
 /**
- * 말하는 얼굴. 음성이 나오는 동안 입 모양 세 장을 번갈아 보여 줌.
- * speaking이 false면 다문 입.
+ * 말하는 성리나 얼굴. 읽는 글의 모음(あ·い·う·え·お·ん)에 맞춰 입 모양 여섯 장을 바꿔 보여 줌.
+ * 한 박(모라)마다 한 장씩 넘기고, TTS가 지금 읽는 글자 위치를 알려 주면 그 자리로 맞춤.
+ * 읽지 않을 때는 다문 입.
  */
 @Composable
-fun TalkingFace(speaking: Boolean, ring: Color, size: Dp = 150.dp) {
-    var frame by remember { mutableIntStateOf(0) }
-    LaunchedEffect(speaking) {
-        if (!speaking) { frame = 0; return@LaunchedEffect }
-        val order = intArrayOf(0, 1, 2, 1)
-        var i = 0
+fun TalkingFace(tts: Tts, ring: Color, size: Dp = 150.dp) {
+    val speaking = tts.speaking
+    val utt = tts.utterance
+    val text = tts.mouthText
+    val beats = remember(utt, text) { Lip.beats(text) }
+    var v by remember { mutableStateOf(Viseme.N) }
+    LaunchedEffect(utt, speaking, beats) {
+        if (!speaking || beats.isEmpty()) { v = Viseme.N; return@LaunchedEffect }
+        // 말 빠르기에 맞춘 한 박 길이
+        val step = (120 / tts.rate).toLong().coerceIn(60L, 220L)
+        var k = 0
+        var seenChar = 0
         while (true) {
-            frame = order[i % order.size]
-            i++
-            delay(110)
+            val c = tts.mouthChar
+            if (c != seenChar) { seenChar = c; k = Lip.beatAt(beats, c) }
+            v = beats.getOrNull(k)?.v ?: Viseme.N
+            // 같은 모양이 이어지면 잠깐 반쯤 다물어서 박이 느껴지게 함
+            val next = beats.getOrNull(k + 1)?.v
+            delay(step * 2 / 3)
+            if (next == v && v != Viseme.N) { v = Viseme.I.takeIf { v == Viseme.A || v == Viseme.E } ?: Viseme.N }
+            delay(step / 3)
+            k++
         }
     }
-    val res = when (frame) {
-        1 -> R.drawable.seong_face_m1
-        2 -> R.drawable.seong_face_m2
-        else -> R.drawable.seong_face
-    }
+    val res = mouthRes(v)
     Box(
         Modifier.size(size + 12.dp).clip(CircleShape).background(ring.copy(alpha = 0.15f)),
         contentAlignment = Alignment.Center,
@@ -177,7 +200,7 @@ fun SpeakerCard(app: AppState, text: String, color: Color, idleLabel: String) {
     val speaking = app.tts.speaking
     SurfaceCard {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TalkingFace(speaking, color)
+            TalkingFace(app.tts, color)
             Text(if (speaking) "읽어 주는 중…" else idleLabel, color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             PillButton("↻ 다시 듣기", color) { app.tts.speak(text) }
             if (!app.tts.ready) {

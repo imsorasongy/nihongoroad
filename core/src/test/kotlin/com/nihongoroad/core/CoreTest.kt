@@ -22,6 +22,20 @@ class KanaTest {
     }
 }
 
+class LipTest {
+    @Test fun vowelsFollowKana() {
+        val v = Lip.beats("きょうは、ほんとう！").map { it.v }
+        assertEquals(listOf(Viseme.O, Viseme.U, Viseme.A, Viseme.N, Viseme.O, Viseme.N, Viseme.O, Viseme.U, Viseme.N), v)
+        assertEquals(listOf(Viseme.E, Viseme.E, Viseme.I), Lip.beats("ケーキ").map { it.v })
+        // 한자는 두 박, 같은 글자면 늘 같은 모양
+        assertEquals(2, Lip.beats("学").size)
+        assertEquals(Lip.beats("学"), Lip.beats("学"))
+        // 글자 위치로 칸 찾기: 「は」(3번째 글자)는 2번 칸
+        val b = Lip.beats("きょうは")
+        assertEquals(2, Lip.beatAt(b, 3))
+    }
+}
+
 class SrsTest {
     @Test fun goodGrowsInterval() {
         var c = Card("v:x:y")
@@ -122,6 +136,24 @@ class ContentTest {
                 assertTrue(q.a in 0..3, d.id)
             }
         }
+    }
+
+    @Test fun dialogueFacesDifferAndMatchGender() {
+        for (d in content.allDialogue) {
+            val lv = content.levelOf(Keys.dialogue(d.id))
+            val f0 = Cast.face(d, 0, lv)
+            val f1 = Cast.face(d, 1, lv)
+            assertTrue(f0 != f1, "${d.id} same face $f0")
+            for ((s, f) in listOf(0 to f0, 1 to f1)) {
+                val g = if (d.sp[s].g == "m") "m" else "f"
+                assertTrue(f.startsWith("face_${g}_"), "${d.id} $s $f")
+                val (bucket, n) = f.removePrefix("face_").let { it.substringBeforeLast('_') to it.substringAfterLast('_').toInt() }
+                assertTrue(n in 1..Cast.counts.getValue(bucket), f)
+            }
+        }
+        // 부장·교수는 나이 든 얼굴
+        val boss = Dialogue("x", "t", sp = listOf(Speaker("部長", "부장", "m"), Speaker("キム", "김", "f")), ln = emptyList())
+        assertTrue(Cast.face(boss, 0, Level.N2).startsWith("face_m_s_"))
     }
 
     @Test fun thirtyMinutesAlternatesReadingAndDialogue() {

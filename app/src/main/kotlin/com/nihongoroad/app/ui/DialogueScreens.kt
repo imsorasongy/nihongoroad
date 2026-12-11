@@ -6,6 +6,12 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,12 +39,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
+import com.nihongoroad.core.Cast
 import com.nihongoroad.core.Dialogue
 import com.nihongoroad.core.Keys
 import com.nihongoroad.core.QType
@@ -72,13 +83,17 @@ private fun speakerColor(s: Int): Color = if (s == 0) Brand.Listen else Brand.Di
 @Composable
 fun DialogueBubble(
     name: String, jp: String, kana: String?, ko: String?, speaker: Int,
-    mine: Boolean, active: Boolean, hidden: Boolean = false, onClick: (() -> Unit)? = null,
+    mine: Boolean, active: Boolean, hidden: Boolean = false, onClick: (() -> Unit)? = null, face: Int? = null,
 ) {
     val p = palette()
     val color = speakerColor(speaker)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+    Row(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, if (mine) Alignment.End else Alignment.Start),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (face != null && !mine) PersonFace(face, color, active, 40.dp)
         Column(
-            Modifier.widthIn(max = 320.dp),
+            Modifier.widthIn(max = 280.dp),
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -101,6 +116,43 @@ fun DialogueBubble(
                 }
             }
         }
+        if (face != null && mine) PersonFace(face, color, active, 40.dp)
+    }
+}
+
+/** 대화 인물 얼굴. 말하는 중이면 테두리 색을 넣고 살짝 들썩임. */
+@Composable
+fun PersonFace(res: Int, color: Color, active: Boolean, size: Dp, dim: Boolean = false) {
+    val pulse = rememberInfiniteTransition(label = "talk")
+    val bob by pulse.animateFloat(1f, 1.05f, infiniteRepeatable(tween(260), RepeatMode.Reverse), label = "bob")
+    val scale = if (active) bob else 1f
+    Image(
+        painterResource(res), contentDescription = null, contentScale = ContentScale.Crop,
+        modifier = Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (dim) 0.55f else 1f }
+            .clip(CircleShape).background(Color(0xFFEFE9DD))
+            .border(if (active) 3.dp else 1.5.dp, if (active) color else Color.White, CircleShape),
+    )
+}
+
+/** 이 대화의 두 사람 얼굴 그림. */
+@Composable
+fun rememberFaces(app: AppState, d: Dialogue): List<Int> = remember(d.id) {
+    val lv = app.content?.levelOf(Keys.dialogue(d.id))
+    d.sp.indices.map { FaceRes[Cast.face(d, it, lv)] ?: FaceRes.values.first() }
+}
+
+/** 위쪽에 두 사람 얼굴을 크게. 지금 말하는 사람은 테두리와 들썩임, 다른 사람은 흐리게. */
+@Composable
+fun DialogueStage(app: AppState, d: Dialogue, mine: Int, talking: Int?) {
+    val faces = rememberFaces(app, d)
+    val p = palette()
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
+        d.sp.forEachIndexed { i, s ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PersonFace(faces[i], speakerColor(i), talking == i, 92.dp, dim = talking != null && talking != i)
+                Text(if (i == mine) "${s.ko} (나)" else s.ko, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (talking == i) speakerColor(i) else p.sub)
+            }
+        }
     }
 }
 
@@ -108,11 +160,13 @@ fun DialogueBubble(
 @Composable
 fun DialogueScript(app: AppState, d: Dialogue, mine: Int, showKana: Boolean, showKo: Boolean, hidden: Boolean = false) {
     val playing = app.tts.lineIndex
+    val faces = rememberFaces(app, d)
     d.ln.forEachIndexed { i, l ->
         DialogueBubble(
             d.sp.getOrNull(l.s)?.ko.orEmpty(), l.jp, if (showKana) l.kana else null, if (showKo) l.ko else null,
             l.s, mine = l.s == mine, active = playing == i, hidden = hidden,
             onClick = if (hidden) null else ({ app.tts.speakLines(d.voiced(), i) }),
+            face = faces.getOrNull(l.s),
         )
     }
 }
@@ -203,6 +257,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
             step == 0 -> {
                 LaunchedEffect(Unit) { delay(400); app.tts.speakLines(d.voiced()) }
                 SituationCard(d)
+                DialogueStage(app, d, d.me, d.ln.getOrNull(app.tts.lineIndex)?.s)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(if (app.tts.speaking) "■ 멈추기" else "▶ 처음부터 듣기", Brand.Dialogue) {
                         if (app.tts.speaking) app.tts.stop() else app.tts.speakLines(d.voiced())
@@ -253,13 +308,15 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                     LaunchedEffect(Unit) { step = qn + 3 }
                 } else {
                     Text("${d.sp[role].ko} 역할 · ${li + 1} / ${d.ln.size}줄", fontSize = 12.5.sp, color = pal.sub)
+                    val faces = rememberFaces(app, d)
+                    DialogueStage(app, d, role, if (line.s != role) (if (app.tts.speaking) line.s else null) else role)
                     // 지난 줄
                     d.ln.take(li).forEach { l ->
-                        DialogueBubble(d.sp[l.s].ko, l.jp, null, null, l.s, mine = l.s == role, active = false)
+                        DialogueBubble(d.sp[l.s].ko, l.jp, null, null, l.s, mine = l.s == role, active = false, face = faces[l.s])
                     }
                     if (line.s != role) {
                         // 상대 차례: 읽어 주고 끝나면 다음 줄로
-                        DialogueBubble(d.sp[line.s].ko, line.jp, null, line.ko, line.s, mine = false, active = true)
+                        DialogueBubble(d.sp[line.s].ko, line.jp, null, line.ko, line.s, mine = false, active = true, face = faces[line.s])
                         LaunchedEffect(li, role) {
                             if (app.tts.ready) {
                                 app.tts.speak(line.jp, pitch = voicePitch(d, line.s))
