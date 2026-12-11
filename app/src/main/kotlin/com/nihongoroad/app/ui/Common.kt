@@ -1,14 +1,14 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.nihongoroad.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,24 +16,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,13 +47,18 @@ import com.nihongoroad.app.AppState
 import com.nihongoroad.core.Kana
 import com.nihongoroad.core.Question
 
-/** 학습 화면 틀: 위에 제목, 진행 막대, 닫기. 머문 시간을 공부 시간으로 기록. */
+/**
+ * 학습 화면 틀: 위에 닫기, 제목, 진행 막대, 개수. 머문 시간을 공부 시간으로 기록.
+ * accent: 진행 막대 색(영역 색). count: 오른쪽에 보일 '4/10' 같은 글.
+ */
 @Composable
 fun SessionScaffold(
     app: AppState,
     title: String,
     progress: Float?,
     onClose: () -> Unit,
+    accent: Color = Brand.Navy,
+    count: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -69,36 +69,35 @@ fun SessionScaffold(
             app.addStudySeconds((System.currentTimeMillis() - start) / 1000)
         }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "닫기") }
-                },
-            )
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+    val p = palette()
+    Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "닫기", tint = p.sub) }
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = p.ink)
             if (progress != null) {
-                LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(p.track)) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(7.dp).clip(RoundedCornerShape(4.dp)).background(accent))
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = content,
-            )
+            if (count != null) Text(count, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
     }
 }
 
 @Composable
-fun SpeakButton(app: AppState, text: String, label: String = "듣기") {
-    OutlinedButton(onClick = { app.tts.speak(text) }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.size(4.dp))
-        Text(label)
-    }
+fun SpeakButton(app: AppState, text: String, label: String = "▶ 듣기") {
+    PillButton(if (label.startsWith("▶")) label else "▶ $label", Brand.Navy) { app.tts.speak(text) }
 }
 
 /** 가나 읽기와 한글 발음 표기를 같이 보여 줌. */
@@ -113,12 +112,7 @@ fun ReadingLine(kana: String, showHangul: Boolean = true) {
 
 @Composable
 fun InfoCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
-    }
+    SurfaceCard(modifier, content = content)
 }
 
 @Composable
@@ -132,7 +126,7 @@ fun BigText(text: String) {
         text,
         fontSize = size.sp,
         lineHeight = (size * 1.3f).sp,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -140,59 +134,62 @@ fun BigText(text: String) {
 
 /**
  * 객관식 문제 하나. 고르면 정답/오답을 보여 주고 '다음'을 누르면 onNext(맞았는지).
+ * 듣기 문제는 위에 말하는 얼굴이 나오고 문장을 읽어 줌.
  */
 @Composable
 fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
     var chosen by remember(q) { mutableStateOf<Int?>(null) }
     val audio = q.audio
+    val p = palette()
     LaunchedEffect(q) { audio?.let { app.tts.speak(it) } }
 
-    if (audio != null) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Button(onClick = { app.tts.speak(audio) }, modifier = Modifier.height(64.dp)) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text("다시 듣기", fontSize = 18.sp)
-            }
-        }
-        if (!app.tts.ready) {
-            Text(
-                "일본어 음성을 쓸 수 없어요. 들려줄 문장은 이거예요.\n$audio",
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
+    if (audio != null) SpeakerCard(app, audio, Brand.Listen, "잘 듣고 골라 보세요")
     if (q.prompt.isNotBlank()) BigText(q.prompt)
     if (q.sub.isNotBlank()) {
-        Text(q.sub, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            q.sub, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = p.ink,
+            textAlign = if (audio != null) TextAlign.Start else TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        )
     }
-    Spacer(Modifier.height(4.dp))
     q.options.forEachIndexed { i, opt ->
         val c = chosen
-        val color = when {
-            c == null -> MaterialTheme.colorScheme.outline
-            i == q.answer -> Good
-            i == c -> Bad
-            else -> MaterialTheme.colorScheme.outlineVariant
+        val isRight = c != null && i == q.answer
+        val isWrong = c != null && i == c && i != q.answer
+        val border = when { isRight -> Brand.Right; isWrong -> Brand.Wrong; else -> MaterialTheme.colorScheme.outlineVariant }
+        val bg = when { isRight -> Brand.Right.copy(alpha = 0.10f); isWrong -> Brand.Wrong.copy(alpha = 0.08f); else -> p.card }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
+                .border(BorderStroke(1.5.dp, border), RoundedCornerShape(14.dp))
+                .clickable(enabled = chosen == null) { chosen = i }
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(26.dp).clip(CircleShape)
+                    .background(when { isRight -> Brand.Right; isWrong -> Brand.Wrong; else -> p.chip }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when { isRight -> "✓"; isWrong -> "✕"; else -> "${i + 1}" },
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (isRight || isWrong) Color.White else p.sub,
+                )
+            }
+            Text(opt, fontSize = 16.sp, fontWeight = if (isRight) FontWeight.Bold else FontWeight.Normal, color = p.ink, modifier = Modifier.weight(1f))
         }
-        OutlinedButton(
-            onClick = { if (chosen == null) chosen = i },
-            modifier = Modifier.fillMaxWidth(),
-            border = BorderStroke(if (c != null && (i == q.answer || i == c)) 2.dp else 1.dp, color),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = if (c != null && i == q.answer) Good else if (c == i) Bad else MaterialTheme.colorScheme.onSurface,
-            ),
-        ) { Text(opt, fontSize = 17.sp, modifier = Modifier.padding(vertical = 6.dp), textAlign = TextAlign.Center) }
     }
     val c = chosen
     if (c != null) {
         val ok = c == q.answer
-        Text(if (ok) "정답이에요" else "아쉬워요. 정답은 「${q.options[q.answer]}」", color = if (ok) Good else Bad, fontWeight = FontWeight.Bold)
-        if (q.explain.isNotBlank()) InfoCard { Text(q.explain) }
-        if (audio != null && q.explain.isBlank()) Text(audio)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (audio != null) SpeakButton(app, audio)
-            Button(onClick = { onNext(ok) }, modifier = Modifier.weight(1f)) { Text("다음") }
+        SurfaceCard {
+            Text(
+                if (ok) "✓ 정답이에요" else "아쉬워요. 정답은 「${q.options[q.answer]}」",
+                color = if (ok) Brand.Right else Brand.Wrong, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
+            )
+            if (audio != null) Text(audio, fontSize = 19.sp, color = p.ink)
+            if (q.explain.isNotBlank()) Text(q.explain, fontSize = 13.5.sp, color = p.sub)
+            PrimaryButton("다음", { onNext(ok) }, Modifier.fillMaxWidth(), color = if (ok) Brand.Right else Brand.Navy)
         }
     }
 }
@@ -204,7 +201,7 @@ fun DoneView(title: String, lines: List<String>, onClose: () -> Unit) {
     Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     lines.forEach { Text(it, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
     Spacer(Modifier.height(12.dp))
-    Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("돌아가기") }
+    PrimaryButton("돌아가기", onClose, Modifier.fillMaxWidth())
 }
 
 /** 화면 상태를 회전에도 유지하고 싶을 때 쓰는 간단한 정수 상태. */

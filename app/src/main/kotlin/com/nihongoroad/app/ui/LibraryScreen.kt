@@ -1,6 +1,16 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,66 +61,97 @@ sealed interface Detail {
 fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
     val content = app.content ?: return
     val v = app.version
+    val p = palette()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var level by rememberSaveable { mutableStateOf(app.settings.level) }
     var query by rememberSaveable { mutableStateOf("") }
 
-    val rows = remember(tab, level, query, v) {
+    val all = remember(tab, level, v) {
         val c = content[level]
-        val list: List<Row4> = when (tab) {
+        when (tab) {
             0 -> c.vocab.map { Row4(it.id, it.w, if (it.w != it.r) it.r else "", it.ko, it) }
             1 -> c.kanji.map { Row4(it.id, it.k, (it.on + it.kun).take(3).joinToString("、"), it.ko, it) }
             2 -> c.grammar.map { Row4(Keys.grammar(it.id), it.p, "${it.u}과", it.ko, it) }
             else -> c.reading.map { Row4(Keys.reading(it.id), it.t, "", "${it.qs.size}문제", it) }
         }
+    }
+    val rows = remember(all, query) {
         val q = query.trim()
-        if (q.isEmpty()) list else {
+        if (q.isEmpty()) all else {
             val hq = Kana.toHiragana(q)
-            list.filter { it.main.contains(q) || it.sub.contains(hq) || it.ko.contains(q) || it.main.contains(hq) }
+            all.filter { it.main.contains(q) || it.sub.contains(hq) || it.ko.contains(q) || it.main.contains(hq) }
         }
     }
+    val learnedCount = remember(all, v) { all.count { status(app, it.key) in setOf("익힘", "탄탄", "읽음") } }
+    val studying = remember(all, v) { all.count { status(app, it.key) == "학습 중" } }
 
-    Column(Modifier.fillMaxSize().padding(pad)) {
-        TabRow(selectedTabIndex = tab) {
-            listOf("단어", "한자", "문법", "독해").forEachIndexed { i, t ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
-            }
-        }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LevelChips(level) { level = it }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text("검색 (일본어, 읽기, 한국어 뜻)") }, modifier = Modifier.fillMaxWidth(),
-            )
-            Text("${rows.size}개", style = MaterialTheme.typography.labelMedium)
-        }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(rows, key = { it.key }) { r ->
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        onOpen(
-                            when (val x = r.item) {
-                                is Vocab -> Detail.V(x)
-                                is Kanji -> Detail.K(x)
-                                is Grammar -> Detail.G(x)
-                                else -> Detail.R(x as Reading)
-                            }
-                        )
-                    }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.main, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (r.sub.isNotBlank()) Text(r.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(Modifier.fillMaxSize().background(p.bg).padding(pad), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("라이브러리", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+                // 단어·한자·문법·독해 탭
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.track).padding(4.dp)) {
+                    listOf("단어", "한자", "문법", "독해").forEachIndexed { i, t ->
+                        val on = tab == i
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) p.card else Color.Transparent)
+                                .clickable { tab = i }.padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(t, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) p.ink else p.sub) }
                     }
-                    Text(r.ko, modifier = Modifier.weight(1.2f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(status(app, r.key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                HorizontalDivider()
+                SegmentRow(Level.entries.map { it.label }, level.ordinal, { level = Level.entries[it] })
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    placeholder = { Text("일본어, 읽기, 한국어 뜻으로 찾기") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = p.card, focusedContainerColor = p.card, unfocusedBorderColor = p.line),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (tab == 3) "${rows.size}편 · 읽음 $learnedCount" else "${rows.size}개 · 익힘 $learnedCount · 학습 중 $studying",
+                    fontSize = 12.sp, color = p.sub, modifier = Modifier.padding(horizontal = 6.dp),
+                )
             }
+        }
+        items(rows, key = { it.key }) { r ->
+            Row(
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(p.card).clickable {
+                    onOpen(
+                        when (val x = r.item) {
+                            is Vocab -> Detail.V(x)
+                            is Kanji -> Detail.K(x)
+                            is Grammar -> Detail.G(x)
+                            else -> Detail.R(x as Reading)
+                        }
+                    )
+                }.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.main, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (r.sub.isNotBlank()) Text(r.sub, fontSize = 12.sp, color = p.sub)
+                }
+                Text(r.ko, fontSize = 14.sp, color = p.ink, modifier = Modifier.weight(1.2f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                StatusTag(status(app, r.key))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = p.line)
         }
     }
+}
+
+@Composable
+private fun StatusTag(s: String) {
+    if (s.isEmpty()) return
+    val (bg, fg) = when (s) {
+        "탄탄" -> Brand.Navy.copy(alpha = 0.11f) to Brand.Navy
+        "익힘", "읽음" -> Brand.Right.copy(alpha = 0.12f) to Brand.Right
+        else -> Color(0xFF5B6475).copy(alpha = 0.12f) to Color(0xFF5B6475)
+    }
+    Text(s, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(bg).padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
 private fun status(app: AppState, key: String): String {

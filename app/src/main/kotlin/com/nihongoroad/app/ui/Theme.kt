@@ -7,35 +7,43 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val Brand = Color(0xFFC8553D)
-
 private val Light = lightColorScheme(
-    primary = Brand,
+    primary = Brand.Navy,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFDBD1),
-    onPrimaryContainer = Color(0xFF3B0A00),
-    secondary = Color(0xFF3D5A80),
+    primaryContainer = Color(0xFFECEEFA),
+    onPrimaryContainer = Color(0xFF1B2366),
+    secondary = Brand.Vermilion,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD6E3FF),
-    onSecondaryContainer = Color(0xFF001B3D),
-    background = Color(0xFFFFFBF7),
-    surface = Color(0xFFFFFBF7),
-    surfaceVariant = Color(0xFFF3E7E2),
+    secondaryContainer = Color(0xFFFDECE7),
+    onSecondaryContainer = Color(0xFF5A1406),
+    background = Color(0xFFF6F4EF),
+    onBackground = Color(0xFF1F2230),
+    surface = Color(0xFFF6F4EF),
+    onSurface = Color(0xFF1F2230),
+    surfaceVariant = Color.White,
+    onSurfaceVariant = Color(0xFF6B6F80),
+    outline = Color(0xFFD9D5CC),
+    outlineVariant = Color(0xFFE8E5DE),
+    error = Brand.Wrong,
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFFFB4A1),
-    onPrimary = Color(0xFF5F1500),
-    primaryContainer = Color(0xFF86250F),
-    onPrimaryContainer = Color(0xFFFFDBD1),
-    secondary = Color(0xFFA9C7FF),
-    onSecondary = Color(0xFF0A305F),
-    secondaryContainer = Color(0xFF284777),
-    onSecondaryContainer = Color(0xFFD6E3FF),
+    primary = Color(0xFF9AA4F0),
+    onPrimary = Color(0xFF101650),
+    primaryContainer = Color(0xFF2B347F),
+    onPrimaryContainer = Color(0xFFDDE0FF),
+    secondary = Color(0xFFFFB4A1),
+    onSecondary = Color(0xFF5F1500),
+    secondaryContainer = Color(0xFF5A2416),
+    onSecondaryContainer = Color(0xFFFFDBD1),
+    background = Color(0xFF15171D),
+    surface = Color(0xFF15171D),
+    surfaceVariant = Color(0xFF23262F),
+    onSurfaceVariant = Color(0xFFA3A7B5),
 )
 
-val Good = Color(0xFF2E7D32)
-val Bad = Color(0xFFC62828)
+val Good = Brand.Right
+val Bad = Brand.Wrong
 
 @Composable
 fun NihongoTheme(content: @Composable () -> Unit) {

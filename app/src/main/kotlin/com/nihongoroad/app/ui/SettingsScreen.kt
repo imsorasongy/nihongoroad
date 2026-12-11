@@ -3,6 +3,7 @@ package com.nihongoroad.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
+import com.nihongoroad.core.Level
 
 @Composable
 fun SettingsScreen(app: AppState, pad: PaddingValues) {
@@ -42,68 +44,81 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
     var confirmReset by remember { mutableStateOf(false) }
     val content = app.content
 
+    val p = palette()
+    fun openTtsInstall() {
+        try {
+            context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: ActivityNotFoundException) {
+            try {
+                context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: ActivityNotFoundException) {}
+        }
+    }
     Column(
-        Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().background(p.bg).padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("설정", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("설정", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
 
-        Text("하루 공부 시간", fontWeight = FontWeight.Bold)
-        MinuteChips(s.minutes) { app.updateSettings(s.copy(minutes = it)) }
-
-        Text("학습 레벨", fontWeight = FontWeight.Bold)
-        Text("새 단어·한자·문법·독해를 이 레벨부터 가져와요. 이 레벨을 다 하면 다음 레벨로 넘어가요.", style = MaterialTheme.typography.bodySmall)
-        LevelChips(s.level) { app.updateSettings(s.copy(level = it)) }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("아래 레벨도 포함", fontWeight = FontWeight.Bold)
-                Text("켜면 N5부터 아직 안 한 것을 먼저 가져와요.", style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = s.includeLower, onCheckedChange = { app.updateSettings(s.copy(includeLower = it)) })
+        SurfaceCard {
+            Text("하루 공부 시간", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
+            val labels = minuteChoices.map { m -> if (m < 60) "${m}분" else if (m % 60 == 0) "${m / 60}시간" else "${m / 60}시간 반" }
+            SegmentRow(labels, minuteChoices.indexOf(s.minutes), { app.updateSettings(s.copy(minutes = minuteChoices[it])) })
         }
-        HorizontalDivider()
 
-        Text("음성 속도 ${"%.1f".format(rate)}배", fontWeight = FontWeight.Bold)
-        Slider(
-            value = rate, onValueChange = { rate = it }, valueRange = 0.5f..1.5f, steps = 9,
-            onValueChangeFinished = { app.updateTtsRate(rate); app.tts.speak("こんにちは。よろしくお願いします。") },
-        )
-        if (!app.tts.ready) {
-            Text(
-                "일본어 음성(TTS)을 찾지 못했어요. 듣기와 예문 읽기에 필요해요. '음성 데이터 설치'를 눌러 일본어를 내려받아 주세요.",
-                color = MaterialTheme.colorScheme.error,
-            )
-            OutlinedButton(onClick = {
-                try {
-                    context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: ActivityNotFoundException) {
-                    try {
-                        context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (_: ActivityNotFoundException) {}
+        SurfaceCard {
+            Text("학습 레벨", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
+            SegmentRow(Level.entries.map { it.label }, s.level.ordinal, { app.updateSettings(s.copy(level = Level.entries[it])) })
+            Text("새 단어·한자·문법·독해를 이 레벨부터 가져와요. 이 레벨을 다 하면 다음 레벨로 넘어가요.", fontSize = 12.5.sp, color = p.sub)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("아래 레벨도 포함", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.ink)
+                    Text("켜면 N5부터 아직 안 한 것을 먼저 가져와요.", fontSize = 12.5.sp, color = p.sub)
                 }
-            }) { Text("음성 데이터 설치") }
+                Switch(checked = s.includeLower, onCheckedChange = { app.updateSettings(s.copy(includeLower = it)) })
+            }
         }
-        HorizontalDivider()
 
-        OutlinedButton(onClick = { app.restartOnboarding() }, modifier = Modifier.fillMaxWidth()) { Text("레벨 테스트 다시 보기") }
-        Text("학습 기록은 그대로 두고 시작 레벨만 다시 정해요.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) { Text("학습 기록 지우기") }
-        HorizontalDivider()
-
-        Text("내용과 출처", fontWeight = FontWeight.Bold)
-        if (content != null) {
-            Text(
-                "단어 ${content.allVocab.size}개 · 한자 ${content.allKanji.size}자 · 문법 ${content.allGrammar.size}개 · 독해 ${content.allReading.size}편",
+        SurfaceCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("음성 속도", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink, modifier = Modifier.weight(1f))
+                Text("${"%.1f".format(rate)}×", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Brand.Navy)
+            }
+            Slider(
+                value = rate, onValueChange = { rate = it }, valueRange = 0.5f..1.5f, steps = 9,
+                onValueChangeFinished = { app.updateTtsRate(rate); app.tts.speak("こんにちは。よろしくお願いします。") },
             )
+            if (!app.tts.ready) {
+                Text(
+                    "일본어 음성(TTS)을 찾지 못했어요. 듣기와 예문 읽기에 필요해요. '음성 데이터 설치'를 눌러 일본어를 내려받아 주세요.",
+                    color = Brand.Wrong, fontSize = 13.sp,
+                )
+            }
+            TonalButton("음성 데이터 설치", { openTtsInstall() }, Modifier.fillMaxWidth())
         }
-        Text(
-            "모든 설명, 예문, 문제는 이 앱을 위해 새로 쓴 것이에요. 레벨 나누기와 배우는 순서는 다음을 참고했어요: " +
-                "みんなの日本語 초급 I·II와 げんき I·II(N5·N4 문법 순서), 日本語総まとめ와 新完全マスター 문법(N3~N1 주제별 구성), " +
-                "옛 JLPT 급별 한자표와 공개된 비공식 JLPT 단어 목록. JLPT는 공식 출제 목록을 공개하지 않아서 레벨 경계는 대략적이에요.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text("인터넷 없이 동작하고, 학습 기록은 이 폰 안에만 저장돼요.", style = MaterialTheme.typography.bodySmall)
+
+        SurfaceCard {
+            TonalButton("레벨 테스트 다시 보기", { app.restartOnboarding() }, Modifier.fillMaxWidth())
+            Text("학습 기록은 그대로 두고 시작 레벨만 다시 정해요.", fontSize = 12.5.sp, color = p.sub)
+            DangerButton("학습 기록 지우기", { confirmReset = true }, Modifier.fillMaxWidth().padding(top = 4.dp))
+        }
+
+        SurfaceCard {
+            Text("내용과 출처", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
+            if (content != null) {
+                Text(
+                    "단어 ${content.allVocab.size}개 · 한자 ${content.allKanji.size}자 · 문법 ${content.allGrammar.size}개 · 독해 ${content.allReading.size}편",
+                    fontSize = 13.sp, color = p.ink,
+                )
+            }
+            Text(
+                "모든 설명, 예문, 문제는 이 앱을 위해 새로 쓴 것이에요. 레벨 나누기와 배우는 순서는 다음을 참고했어요: " +
+                    "みんなの日本語 초급 I·II와 げんき I·II(N5·N4 문법 순서), 日本語総まとめ와 新完全マスター 문법(N3~N1 주제별 구성), " +
+                    "옛 JLPT 급별 한자표와 공개된 비공식 JLPT 단어 목록. JLPT는 공식 출제 목록을 공개하지 않아서 레벨 경계는 대략적이에요.",
+                fontSize = 12.sp, color = p.sub,
+            )
+            Text("인터넷 없이 동작하고, 학습 기록은 이 폰 안에만 저장돼요.", fontSize = 12.sp, color = p.sub)
+        }
     }
 
     if (confirmReset) {

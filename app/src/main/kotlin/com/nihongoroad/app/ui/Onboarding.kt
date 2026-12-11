@@ -66,35 +66,22 @@ fun OnboardingFlow(app: AppState) {
         Spacer(Modifier.height(8.dp))
         Text("시작 레벨 정하기", style = MaterialTheme.typography.titleMedium)
         Text("레벨 테스트는 N5부터 차례로 단어 뜻, 한자 읽기, 문법 문제를 내요. 레벨마다 8문제이고, 6개 이상 맞히면 다음 레벨로 넘어가요. 모르는 문제는 '모르겠어요'를 눌러 주세요. 5~15분쯤 걸려요.")
-        Button(onClick = { testing = true }, modifier = Modifier.fillMaxWidth()) { Text("레벨 테스트 보기", fontSize = 17.sp) }
-        OutlinedButton(onClick = { app.finishOnboarding(Level.N5, minutes) }, modifier = Modifier.fillMaxWidth()) {
-            Text("테스트 없이 N5부터 시작")
-        }
+        PrimaryButton("레벨 테스트 보기", { testing = true }, Modifier.fillMaxWidth())
+        TonalButton("테스트 없이 N5부터 시작", { app.finishOnboarding(Level.N5, minutes) }, Modifier.fillMaxWidth())
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MinuteChips(selected: Int, onSelect: (Int) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        minuteChoices.forEach { m ->
-            FilterChip(
-                selected = selected == m,
-                onClick = { onSelect(m) },
-                label = { Text(if (m < 60) "${m}분" else if (m % 60 == 0) "${m / 60}시간" else "${m / 60}시간 ${m % 60}분") },
-            )
-        }
-    }
+    val labels = minuteChoices.map { m -> if (m < 60) "${m}분" else if (m % 60 == 0) "${m / 60}시간" else "${m / 60}시간 반" }
+    SegmentRow(labels, minuteChoices.indexOf(selected), { onSelect(minuteChoices[it]) })
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LevelChips(selected: Level?, onSelect: (Level) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Level.entries.forEach { lv ->
-            FilterChip(selected = selected == lv, onClick = { onSelect(lv) }, label = { Text(lv.label) })
-        }
-    }
+    SegmentRow(Level.entries.map { it.label }, selected?.ordinal ?: -1, { onSelect(Level.entries[it]) })
 }
 
 @Composable
@@ -137,7 +124,7 @@ fun PlacementScreen(app: AppState, onCancel: () -> Unit, onDone: (Level) -> Unit
                 Spacer(Modifier.height(8.dp))
                 Text("다른 레벨에서 시작하고 싶으면 골라 주세요.")
                 LevelChips(pick) { chosen = it }
-                Button(onClick = { onDone(pick) }, modifier = Modifier.fillMaxWidth()) { Text("${pick.label}부터 시작하기", fontSize = 17.sp) }
+                PrimaryButton("${pick.label}부터 시작하기", { onDone(pick) }, Modifier.fillMaxWidth())
             }
         }
     }

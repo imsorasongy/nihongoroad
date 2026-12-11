@@ -70,7 +70,7 @@ fun KanjiBack(app: AppState, k: Kanji) {
                     Text(w.getOrElse(0) { "" }, fontSize = 18.sp)
                     Text(w.getOrElse(1) { "" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.getOrElse(2) { "" }, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { app.tts.speak(w.getOrElse(1) { "" }) }) { Text("듣기") }
+                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(w.getOrElse(1) { "" }) }
                 }
             }
         }
