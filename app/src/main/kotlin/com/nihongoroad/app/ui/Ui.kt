@@ -43,9 +43,6 @@ import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
 import com.nihongoroad.app.R
 import com.nihongoroad.app.Tts
-import com.nihongoroad.core.Lip
-import com.nihongoroad.core.Viseme
-import kotlinx.coroutines.delay
 
 /** 앱 전체에서 쓰는 색. 남색이 기본, 주홍이 포인트, 영역마다 색 하나. */
 object Brand {
@@ -142,55 +139,18 @@ fun SegmentRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mo
     }
 }
 
-/** 입 모양별 얼굴 그림. */
-private fun mouthRes(v: Viseme): Int = when (v) {
-    Viseme.N -> R.drawable.seong_face
-    Viseme.A -> R.drawable.seong_face_a
-    Viseme.I -> R.drawable.seong_face_i
-    Viseme.U -> R.drawable.seong_face_u
-    Viseme.E -> R.drawable.seong_face_e
-    Viseme.O -> R.drawable.seong_face_o
-}
-
 /**
- * 말하는 성리나 얼굴. 읽는 글의 모음(あ·い·う·え·お·ん)에 맞춰 입 모양 여섯 장을 바꿔 보여 줌.
- * 한 박(모라)마다 한 장씩 넘기고, TTS가 지금 읽는 글자 위치를 알려 주면 그 자리로 맞춤.
+ * 말하는 성리나 얼굴. 읽는 글의 모음(あ·い·う·え·お·ん)에 맞춰 입을 그려 움직임.
  * 읽지 않을 때는 다문 입.
  */
 @Composable
 fun TalkingFace(tts: Tts, ring: Color, size: Dp = 150.dp) {
-    val speaking = tts.speaking
-    val utt = tts.utterance
-    val text = tts.mouthText
-    val beats = remember(utt, text) { Lip.beats(text) }
-    var v by remember { mutableStateOf(Viseme.N) }
-    LaunchedEffect(utt, speaking, beats) {
-        if (!speaking || beats.isEmpty()) { v = Viseme.N; return@LaunchedEffect }
-        // 말 빠르기에 맞춘 한 박 길이
-        val step = (120 / tts.rate).toLong().coerceIn(60L, 220L)
-        var k = 0
-        var seenChar = 0
-        while (true) {
-            val c = tts.mouthChar
-            if (c != seenChar) { seenChar = c; k = Lip.beatAt(beats, c) }
-            v = beats.getOrNull(k)?.v ?: Viseme.N
-            // 같은 모양이 이어지면 잠깐 반쯤 다물어서 박이 느껴지게 함
-            val next = beats.getOrNull(k + 1)?.v
-            delay(step * 2 / 3)
-            if (next == v && v != Viseme.N) { v = Viseme.I.takeIf { v == Viseme.A || v == Viseme.E } ?: Viseme.N }
-            delay(step / 3)
-            k++
-        }
-    }
-    val res = mouthRes(v)
+    val v = rememberMouth(tts)
     Box(
         Modifier.size(size + 12.dp).clip(CircleShape).background(ring.copy(alpha = 0.15f)),
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painterResource(res), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size).clip(CircleShape).background(Color(0xFFEFE9DD)).border(4.dp, Color.White, CircleShape),
-        )
+        SeongPortrait(v, Modifier.size(size).clip(CircleShape).background(Color(0xFFEFE9DD)).border(4.dp, Color.White, CircleShape))
     }
 }
 

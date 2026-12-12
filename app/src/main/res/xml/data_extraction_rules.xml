@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 안드로이드 12 이상: AI API 키(ai.xml)는 클라우드 백업·기기 옮기기에서 뺌. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="ai.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="ai.xml" />
+    </device-transfer>
+</data-extraction-rules>

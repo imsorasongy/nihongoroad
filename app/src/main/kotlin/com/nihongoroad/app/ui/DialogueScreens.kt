@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
+import com.nihongoroad.app.VoiceSpec
 import com.nihongoroad.core.Cast
 import com.nihongoroad.core.Dialogue
 import com.nihongoroad.core.Keys
@@ -64,14 +67,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 사람마다 목소리 높낮이. 남자는 낮게, 여자는 높게.
  * 두 사람이 같은 성별이면 두 번째 사람을 조금 더 높여서 구분함.
  */
-fun voicePitch(d: Dialogue, s: Int): Float {
+fun voiceOf(d: Dialogue, s: Int): VoiceSpec {
     val male = d.sp.getOrNull(s)?.g == "m"
-    val base = if (male) 0.82f else 1.12f
     val same = d.sp.size == 2 && d.sp[0].g == d.sp[1].g
-    return if (same && s == 1) base + 0.18f else base
+    return VoiceSpec(male, alt = same && s == 1)
 }
 
-private fun Dialogue.voiced() = ln.map { it.jp to voicePitch(this, it.s) }
+private fun Dialogue.voiced() = ln.map { it.jp to voiceOf(this, it.s) }
 
 /** 사람마다 말풍선 색. */
 private fun speakerColor(s: Int): Color = if (s == 0) Brand.Listen else Brand.Dialogue
@@ -88,7 +90,8 @@ fun DialogueBubble(
     val p = palette()
     val color = speakerColor(speaker)
     Row(
-        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, if (mine) Alignment.End else Alignment.Start),
+        // 지금 읽는 줄이면 화면을 그 줄까지 내림
+        Modifier.fillMaxWidth().followWhen(active), horizontalArrangement = Arrangement.spacedBy(8.dp, if (mine) Alignment.End else Alignment.Start),
         verticalAlignment = Alignment.Top,
     ) {
         if (face != null && !mine) PersonFace(face, color, active, 40.dp)
@@ -225,27 +228,12 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
     var passed by remember { mutableIntStateOf(0) }
     var marked by remember { mutableStateOf(false) }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val list = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-        if (res.resultCode == Activity.RESULT_OK && !list.isNullOrEmpty()) heard = list
-    }
+    val mic = rememberMic("내 대사를 말해 보세요") { heard = it }
+    if (mic.unavailable) noRecognizer = true
     fun listen() {
         app.tts.stop()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "내 대사를 말해 보세요")
-        }
-        try {
-            launcher.launch(intent)
-        } catch (e: ActivityNotFoundException) {
-            noRecognizer = true
-        }
-    }
-    LaunchedEffect(Unit) {
-        val probe = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        if (context.packageManager.queryIntentActivities(probe, 0).isEmpty()) noRecognizer = true
+        heard = null
+        mic.start()
     }
 
     val qn = d.qs.size
@@ -266,7 +254,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                 }
                 if (!app.tts.ready) Text("일본어 음성을 쓸 수 없어요. 설정에서 '음성 데이터 설치'를 눌러 주세요.", color = Brand.Wrong, fontSize = 13.sp)
                 DialogueScript(app, d, d.me, showKana = false, showKo = false, hidden = !showScript)
-                PrimaryButton(if (qn > 0) "문제 풀기" else "대본 보기", { app.tts.stop(); step = 1 }, Modifier.fillMaxWidth(), color = Brand.Dialogue)
+                PinnedBottom { PrimaryButton(if (qn > 0) "문제 풀기" else "대본 보기", { app.tts.stop(); step = 1 }, Modifier.fillMaxWidth(), color = Brand.Dialogue) }
             }
             // 2. 내용 문제
             step in 1..qn -> {
@@ -319,7 +307,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                         DialogueBubble(d.sp[line.s].ko, line.jp, null, line.ko, line.s, mine = false, active = true, face = faces[line.s])
                         LaunchedEffect(li, role) {
                             if (app.tts.ready) {
-                                app.tts.speak(line.jp, pitch = voicePitch(d, line.s))
+                                app.tts.speak(line.jp, voice = voiceOf(d, line.s))
                                 withTimeoutOrNull(3000) { snapshotFlow { app.tts.speaking }.first { it } }
                                 withTimeoutOrNull(30000) { snapshotFlow { app.tts.speaking }.first { !it } }
                                 delay(350)
@@ -336,9 +324,10 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                             Text(line.jp, fontSize = 20.sp, lineHeight = 29.sp, color = pal.ink)
                             Text(line.kana, fontSize = 13.sp, color = pal.sub)
                             Text(line.ko, fontSize = 14.sp, color = pal.sub)
-                            PillButton("▶ 먼저 들어 보기", Brand.Dialogue) { app.tts.speak(line.jp, pitch = voicePitch(d, line.s)) }
+                            PillButton("▶ 먼저 들어 보기", Brand.Dialogue) { app.tts.speak(line.jp, voice = voiceOf(d, line.s)) }
                         }
                         fun next(ok: Boolean) {
+                            mic.stop()
                             spoken++
                             if (ok) passed++
                             app.log(AppState.LOG_SPEAK)
@@ -348,14 +337,8 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                         val h = heard
                         if (h == null) {
                             if (!noRecognizer) {
-                                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(
-                                        Modifier.padding(top = 4.dp).size(78.dp).clip(CircleShape).background(Brand.Dialogue).clickable { listen() },
-                                        contentAlignment = Alignment.Center,
-                                    ) { Text("🎤", fontSize = 32.sp) }
-                                    Text("눌러서 말하기", fontSize = 13.sp, color = pal.sub)
-                                    TextButton(onClick = { next(false) }) { Text("건너뛰기", color = pal.sub) }
-                                }
+                                MicButton(mic, Brand.Dialogue, size = 78.dp)
+                                TextButton(onClick = { next(false) }, modifier = Modifier.fillMaxWidth()) { Text("건너뛰기", color = pal.sub) }
                             } else {
                                 Text("이 폰에서 음성 인식을 쓸 수 없어요. 소리 내어 말하고 스스로 평가해 주세요.", color = Brand.Wrong)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,12 +357,16 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                                         Text("들린 말: ${h.first()}", fontSize = 13.5.sp, color = pal.sub)
                                     }
                                 }
+                            }
+                            PinnedBottom {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
                                     PrimaryButton("다음", { next(ok) }, Modifier.weight(1f), color = Brand.Dialogue)
                                 }
                             }
                         }
+                        // 내 차례가 오면 마이크·결과까지 보이게 화면을 내림
+                        Spacer(Modifier.height(1.dp).followWhen(true, li to (heard != null)))
                     }
                 }
             }

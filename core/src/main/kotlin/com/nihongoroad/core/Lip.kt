@@ -49,6 +49,15 @@ object Lip {
         return out
     }
 
+    /**
+     * 읽기(가나)를 알면 그 읽기대로 입 모양을 만듦. 한자를 추측하지 않아도 됨.
+     * TTS는 원문 글자 위치를 알려 주므로, 칸마다 원문 위치를 비율로 맞춰 적음.
+     */
+    fun beats(text: String, kana: String?): List<Beat> {
+        if (kana.isNullOrBlank() || text.isEmpty()) return beats(text)
+        return beats(kana).map { Beat(it.char * text.length / kana.length, it.v) }
+    }
+
     /** 글자 위치 charIndex를 읽기 시작할 때의 칸 번호. */
     fun beatAt(beats: List<Beat>, charIndex: Int): Int {
         val i = beats.indexOfFirst { it.char >= charIndex }

@@ -1,6 +1,18 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import com.nihongoroad.core.ReadingPages
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
 import com.nihongoroad.core.Grammar
 import com.nihongoroad.core.Kanji
+import com.nihongoroad.core.Kana
+import com.nihongoroad.core.QuestionFactory
 import com.nihongoroad.core.Reading
 import com.nihongoroad.core.Vocab
 
@@ -49,18 +63,81 @@ fun VocabBack(app: AppState, v: Vocab) {
             SpeakButton(app, v.ex, "예문 듣기")
         }
     }
+    val content = app.content ?: return
+    // 단어 안의 한자: 뜻과 음을 바로 보여 줌
+    val kanji = remember(v.id) { content.kanjiIn(v.w) }
+    if (kanji.isNotEmpty()) {
+        InfoCard {
+            Text("단어 속 한자", fontWeight = FontWeight.Bold)
+            kanji.forEach { k ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(k.k, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.weight(1f)) {
+                        Text(k.ko, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "음 " + k.on.joinToString("、").ifBlank { "-" } + " · 훈 " + k.kun.joinToString("、").ifBlank { "-" },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    WeakCard(app, v.id, kanji.map { it.k.first() }, exclude = v.id)
+}
+
+/**
+ * 자주 틀리는 항목이면 알려 주고, 같은 한자가 들어간 단어(배운 것 먼저)를 같이 보여 줌.
+ */
+@Composable
+private fun WeakCard(app: AppState, key: String, chars: List<Char>, exclude: String) {
+    val content = app.content ?: return
+    val lapses = app.card(key)?.lapses ?: 0
+    if (lapses < com.nihongoroad.core.Sessions.WEAK_LAPSES) return
+    val related = remember(key) {
+        val all = chars.flatMap { content.vocabWith(it) }.filter { it.id != exclude }.distinctBy { it.id }
+        (all.filter { app.card(it.id) != null } + all).distinctBy { it.id }.take(4)
+    }
+    InfoCard {
+        Text("⚠ 자주 틀리는 항목이에요 (${lapses}번)", fontWeight = FontWeight.Bold, color = Brand.Wrong)
+        if (related.isNotEmpty()) {
+            Text("같은 한자가 들어간 단어와 묶어서 외워 보세요.", style = MaterialTheme.typography.bodySmall)
+            related.forEach { w ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(w.w, fontSize = 17.sp)
+                    Text(w.r, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(w.ko, modifier = Modifier.weight(1f), maxLines = 1)
+                    PillButton("▶", Brand.Navy) { app.tts.speak(w.r) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 fun KanjiBack(app: AppState, k: Kanji) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(k.ko, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(k.m, textAlign = TextAlign.Center)
-        if (k.st > 0) Text("${k.st}획", style = MaterialTheme.typography.labelMedium)
-    }
+    // 일본어 읽기(음독·훈독)를 먼저 크게, 뜻은 그 아래. 한국 한자음은 참고로 작게.
     InfoCard {
-        Text("음독  " + k.on.joinToString("、").ifBlank { "-" })
-        Text("훈독  " + k.kun.joinToString("、").ifBlank { "-" })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("음독", fontWeight = FontWeight.Bold, color = Brand.Kanji, fontSize = 14.sp)
+            Text(k.on.joinToString("、").ifBlank { "-" }, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (k.on.isNotEmpty()) PillButton("▶", Brand.Navy) { app.tts.speak(Kana.toHiragana(k.on.joinToString("、"))) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("훈독", fontWeight = FontWeight.Bold, color = Brand.Kanji, fontSize = 14.sp)
+            Text(
+                k.kun.joinToString("、") { QuestionFactory.kun(it) }.ifBlank { "-" },
+                fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+            )
+            if (k.kun.isNotEmpty()) PillButton("▶", Brand.Navy) { app.tts.speak(k.kun.joinToString("、") { it.trim('-').replace(".", "") }) }
+        }
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(k.m.ifBlank { k.ko }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(
+            listOfNotNull("한국 한자음 ${k.ko}", if (k.st > 0) "${k.st}획" else null).joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     if (k.w.isNotEmpty()) {
         InfoCard {
@@ -75,6 +152,25 @@ fun KanjiBack(app: AppState, k: Kanji) {
             }
         }
     }
+    // 이미 배운 단어 중 이 한자가 들어간 것: 한자를 아는 단어에 묶어 기억하게 함
+    val content = app.content ?: return
+    val learned = remember(k.id) {
+        content.vocabWith(k.k.first()).filter { it.w != k.k && app.card(it.id) != null }.take(5)
+    }
+    if (learned.isNotEmpty()) {
+        InfoCard {
+            Text("내가 배운 단어 속 ${k.k}", fontWeight = FontWeight.Bold)
+            learned.forEach { w ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(w.w, fontSize = 18.sp)
+                    Text(w.r, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(w.ko, modifier = Modifier.weight(1f), maxLines = 1)
+                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(w.r) }
+                }
+            }
+        }
+    }
+    WeakCard(app, k.id, listOf(k.k.first()), exclude = "")
 }
 
 @Composable
@@ -99,21 +195,69 @@ fun GrammarLesson(app: AppState, g: Grammar) {
 
 /** 독해 본문과 어휘. */
 @Composable
-fun ReadingBody(app: AppState, r: Reading) {
+fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish: (() -> Unit)? = null) {
+    // 본문을 한 쪽씩 보여 줌. 옆으로 밀거나 아래 버튼으로 넘김.
+    val pages = remember(r.id) { ReadingPages.split(r.jp) }
+    var page by remember(r.id) { mutableIntStateOf(0) }
     var showKo by remember(r.id) { mutableStateOf(false) }
-    Text(r.t, style = MaterialTheme.typography.titleLarge)
+    var showGloss by remember(r.id) { mutableStateOf(false) }
+    val last = pages.lastIndex
+    val p = palette()
+    fun go(to: Int) {
+        val t = to.coerceIn(0, last)
+        if (t != page) { app.tts.stop(); page = t }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(r.t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        if (pages.size > 1) Text("${page + 1} / ${pages.size}쪽", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Brand.Read)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SpeakButton(app, r.jp, "본문 듣기")
-        TextButton(onClick = { showKo = !showKo }) { Text(if (showKo) "번역 숨기기" else "번역 보기") }
+        PillButton(if (app.tts.speaking) "■ 멈추기" else "▶ 이 쪽 듣기", Brand.Navy) {
+            if (app.tts.speaking) app.tts.stop() else app.tts.speak(pages[page].joinToString(""))
+        }
+        PillButton(if (showKo) "번역 숨기기" else "번역", Brand.Read) { showKo = !showKo }
+        if (r.gl.isNotEmpty()) PillButton(if (showGloss) "어휘 숨기기" else "어휘", Brand.Read) { showGloss = !showGloss }
     }
-    r.jp.split("\n").filter { it.isNotBlank() }.forEach {
-        Text(it, fontSize = 18.sp, lineHeight = 30.sp)
+    var drag by remember { mutableFloatStateOf(0f) }
+    SurfaceCard(
+        Modifier.fillMaxWidth().pointerInput(r.id, last) {
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onDragEnd = { if (drag < -80f) go(page + 1) else if (drag > 80f) go(page - 1) },
+            ) { _, dx -> drag += dx }
+        },
+    ) {
+        AnimatedContent(page, transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInHorizontally { it * dir / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it * dir / 3 } + fadeOut())
+        }, label = "page") { i ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                pages[i].forEach { Text(it, fontSize = 18.sp, lineHeight = 30.sp, color = p.ink) }
+            }
+        }
     }
-    if (r.gl.isNotEmpty()) {
+    // 학습 중(onFinish가 있을 때)에는 쪽 넘기기 버튼을 화면 아래에 고정
+    val nav: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (page > 0) TonalButton("‹ 이전", { go(page - 1) }, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+            if (page < last) {
+                PrimaryButton("다음 쪽 ›", { go(page + 1) }, Modifier.weight(1f), color = Brand.Read)
+            } else if (onFinish != null) {
+                PrimaryButton(finishLabel ?: "다음", { app.tts.stop(); onFinish() }, Modifier.weight(1f), color = Brand.Read)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    if (onFinish != null) PinnedBottom(nav) else if (pages.size > 1) nav()
+    if (showGloss && r.gl.isNotEmpty()) {
         InfoCard {
             Text("어휘", fontWeight = FontWeight.Bold)
             r.gl.forEach { g -> Text("${g.getOrElse(0) { "" }}（${g.getOrElse(1) { "" }}）  ${g.getOrElse(2) { "" }}") }
         }
     }
-    if (showKo) InfoCard { r.ko.split("\n").filter { it.isNotBlank() }.forEach { Text(it) } }
+    if (showKo) InfoCard {
+        Text("번역(전체)", fontWeight = FontWeight.Bold)
+        r.ko.split("\n").filter { it.isNotBlank() }.forEach { Text(it) }
+    }
 }

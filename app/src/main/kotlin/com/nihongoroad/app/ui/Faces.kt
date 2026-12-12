@@ -4,6 +4,8 @@ import com.nihongoroad.app.R
 
 /** 대화 인물 얼굴 그림(core의 Cast.face가 돌려주는 이름 → 그림). 의뢰인의 진실 등장인물 그림을 잘라 씀. */
 val FaceRes: Map<String, Int> = mapOf(
+    "face_hero_m" to R.drawable.face_hero_m,
+    "face_hero_f" to R.drawable.face_hero_f,
     "face_f_m_01" to R.drawable.face_f_m_01,
     "face_f_m_02" to R.drawable.face_f_m_02,
     "face_f_m_03" to R.drawable.face_f_m_03,

@@ -1,0 +1,153 @@
+package com.nihongoroad.app.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.nihongoroad.app.R
+import com.nihongoroad.app.Tts
+import com.nihongoroad.core.Lip
+import com.nihongoroad.core.Viseme
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+/*
+ * 성리나 얼굴: 입을 다문 그림(1024×1024) 한 장 위에, Codex가 그린 입 모양 조각을 얹어 말하게 함.
+ * 조각은 같은 그림에서 입 둘레(456,352 ~ 596,428)만 잘라 낸 것이라 얼굴이 흔들리지 않음.
+ * 실제 사람처럼 입을 작게 움직이고, 조각이 바뀔 때는 짧게 겹쳐서 부드럽게 넘어감.
+ */
+
+private const val PATCH_X = 456
+private const val PATCH_Y = 352
+
+/** 입 모양 조각. 0이면 다문 입(얼굴 그림 그대로). */
+private val mouthRes = intArrayOf(
+    0,
+    R.drawable.seong_m_a,
+    R.drawable.seong_m_a1,
+    R.drawable.seong_m_i,
+    R.drawable.seong_m_u,
+    R.drawable.seong_m_e,
+    R.drawable.seong_m_o,
+    R.drawable.seong_m_half,
+)
+
+private const val M_CLOSED = 0
+private const val M_A = 1
+private const val M_A_SMALL = 2
+private const val M_I = 3
+private const val M_U = 4
+private const val M_E = 5
+private const val M_O = 6
+private const val M_HALF = 7
+
+private fun mouthOf(v: Viseme, small: Boolean) = when (v) {
+    Viseme.N -> M_CLOSED
+    Viseme.A -> if (small) M_A_SMALL else M_A
+    Viseme.I -> M_I
+    Viseme.U -> M_U
+    Viseme.E -> M_E
+    Viseme.O -> M_O
+}
+
+/**
+ * TTS가 읽는 글에 맞춰 지금 입 모양을 정함. 한 박(모라)마다 넘기고, TTS가 읽는 위치를 알려 주면 맞춤.
+ * 박 사이에는 잠깐 반쯤 다물고, あ가 이어지면 작게 벌려서 같은 모양이 반복되지 않게 함.
+ */
+@Composable
+fun rememberMouth(tts: Tts): Int {
+    val speaking = tts.speaking
+    val utt = tts.utterance
+    val text = tts.mouthText
+    val beats = remember(utt, text) { Lip.beats(text, tts.readings[text.trim()]) }
+    var m by remember { mutableIntStateOf(M_CLOSED) }
+    LaunchedEffect(utt, speaking, beats) {
+        if (!speaking || beats.isEmpty()) { m = M_CLOSED; return@LaunchedEffect }
+        val step = (125 / tts.rate).toLong().coerceIn(70L, 230L)
+        var k = 0
+        var seenChar = 0
+        var lastOpen = false
+        while (true) {
+            val c = tts.mouthChar
+            if (c != seenChar) { seenChar = c; k = Lip.beatAt(beats, c) }
+            val v = beats.getOrNull(k)?.v ?: Viseme.N
+            m = mouthOf(v, small = lastOpen && v == Viseme.A)
+            lastOpen = v != Viseme.N
+            delay(step * 2 / 3)
+            if (v != Viseme.N) m = M_HALF
+            delay(step / 3)
+            k++
+        }
+    }
+    return m
+}
+
+/**
+ * 성리나 그림. upperBody면 상반신이 보이게 화면 비율에 맞춰 자르고, 아니면 얼굴 둘레만.
+ */
+@Composable
+fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean = false) {
+    val img = ImageBitmap.imageResource(R.drawable.seong_full)
+    val patches = mouthRes.map { if (it == 0) null else ImageBitmap.imageResource(it) }
+    var prev by remember { mutableStateOf(M_CLOSED) }
+    var cur by remember { mutableStateOf(M_CLOSED) }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(mouth) {
+        if (mouth == cur) return@LaunchedEffect
+        prev = cur
+        cur = mouth
+        fade.snapTo(0f)
+        fade.animateTo(1f, tween(55))
+    }
+    val t = fade.value
+    Canvas(modifier) {
+        val crop = if (upperBody) bodyCrop(size, img.width.toFloat(), img.height.toFloat()) else Rect(332f, 90f, 712f, 470f)
+        val scale = size.width / crop.width
+        drawImage(
+            img,
+            srcOffset = IntOffset(crop.left.roundToInt(), crop.top.roundToInt()),
+            srcSize = IntSize(crop.width.roundToInt(), crop.height.roundToInt()),
+            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
+        if (t < 1f) patches[prev]?.let { drawPatch(it, crop, scale, 1f - t) }
+        patches[cur]?.let { drawPatch(it, crop, scale, t) }
+    }
+}
+
+private fun DrawScope.drawPatch(p: ImageBitmap, crop: Rect, scale: Float, alpha: Float) {
+    if (alpha <= 0.01f) return
+    drawImage(
+        p,
+        dstOffset = IntOffset(((PATCH_X - crop.left) * scale).roundToInt(), ((PATCH_Y - crop.top) * scale).roundToInt()),
+        dstSize = IntSize((p.width * scale).roundToInt(), (p.height * scale).roundToInt()),
+        alpha = alpha,
+        filterQuality = FilterQuality.High,
+    )
+}
+
+/** 화면 비율에 맞춰 상반신(머리 위부터)을 자름. */
+private fun bodyCrop(view: Size, iw: Float, ih: Float): Rect {
+    val top = 30f
+    var cw = 660f
+    var ch = cw * view.height / view.width
+    if (ch > ih - top) { ch = ih - top; cw = ch * view.width / view.height }
+    if (cw > iw) { cw = iw; ch = cw * view.height / view.width }
+    val left = (512f - cw / 2).coerceIn(0f, iw - cw)
+    return Rect(left, top, left + cw, top + ch)
+}

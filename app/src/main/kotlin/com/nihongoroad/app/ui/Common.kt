@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -29,6 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +74,7 @@ fun SessionScaffold(
         }
     }
     val p = palette()
+    val bottom = remember { BottomSlot() }
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
@@ -88,11 +92,43 @@ fun SessionScaffold(
             }
             if (count != null) Text(count, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
+        CompositionLocalProvider(LocalBottomSlot provides bottom) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+        // 다음·채점 버튼은 스크롤과 상관없이 늘 화면 아래에 둠
+        bottom.content?.let { pinned ->
+            Column(
+                Modifier.fillMaxWidth().background(p.bg).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) { pinned() }
+        }
+    }
+}
+
+/** 학습 화면 아래에 고정할 버튼 자리. */
+class BottomSlot {
+    var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+}
+
+val LocalBottomSlot = staticCompositionLocalOf<BottomSlot?> { null }
+
+/**
+ * 이 안의 버튼을 학습 화면 맨 아래에 고정해서 보여 줌(스크롤하지 않아도 보임).
+ * 학습 화면 밖에서 쓰면 그 자리에 그대로 그림.
+ */
+@Composable
+fun PinnedBottom(content: @Composable () -> Unit) {
+    val slot = LocalBottomSlot.current
+    if (slot == null) { content(); return }
+    val latest = androidx.compose.runtime.rememberUpdatedState(content)
+    DisposableEffect(slot) {
+        val c: @Composable () -> Unit = { latest.value() }
+        slot.content = c
+        onDispose { if (slot.content === c) slot.content = null }
     }
 }
 
@@ -134,7 +170,7 @@ fun BigText(text: String) {
 }
 
 /**
- * 객관식 문제 하나. 고르면 정답/오답을 보여 주고 '다음'을 누르면 onNext(맞았는지).
+ * 객관식 문제 하나. 고르면 선택지를 치우고 정답/오답과 '다음'만 보여 줌. '다음'을 누르면 onNext(맞았는지).
  * 듣기 문제는 위에 말하는 얼굴이 나오고 문장을 읽어 줌.
  */
 @Composable
@@ -153,7 +189,8 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
         )
     }
-    q.options.forEachIndexed { i, opt ->
+    // 답을 고른 뒤에는 선택지를 치워서 '다음' 버튼이 바로 손 닿는 곳에 오게 함
+    if (chosen == null) q.options.forEachIndexed { i, opt ->
         val c = chosen
         val isRight = c != null && i == q.answer
         val isWrong = c != null && i == c && i != q.answer
@@ -185,13 +222,17 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
         val ok = c == q.answer
         SurfaceCard {
             Text(
-                if (ok) "✓ 정답이에요" else "아쉬워요. 정답은 「${q.options[q.answer]}」",
+                if (ok) "✓ 정답이에요" else "✕ 아쉬워요",
                 color = if (ok) Brand.Right else Brand.Wrong, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
             )
+            if (!ok) Text("고른 답: ${q.options[c]}", fontSize = 14.sp, color = p.sub)
+            Text("정답: ${q.options[q.answer]}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Brand.Right)
             if (audio != null) Text(audio, fontSize = 19.sp, color = p.ink)
-            if (q.explain.isNotBlank()) Text(q.explain, fontSize = 13.5.sp, color = p.sub)
-            PrimaryButton("다음", { onNext(ok) }, Modifier.fillMaxWidth(), color = if (ok) Brand.Right else Brand.Navy)
+            // 해설에서 위 문장과 같은 줄은 빼고 보여 줌(같은 문장이 두 번 나오지 않게)
+            val explain = q.explain.lines().filter { it.isNotBlank() && it.trim() != audio?.trim() && it.trim() != q.options[q.answer].trim() }
+            if (explain.isNotEmpty()) Text(explain.joinToString("\n"), fontSize = 13.5.sp, color = p.sub)
         }
+        PinnedBottom { PrimaryButton("다음", { onNext(ok) }, Modifier.fillMaxWidth(), color = if (ok) Brand.Right else Brand.Navy) }
     }
 }
 
@@ -203,6 +244,20 @@ fun DoneView(title: String, lines: List<String>, onClose: () -> Unit) {
     lines.forEach { Text(it, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
     Spacer(Modifier.height(12.dp))
     PrimaryButton("돌아가기", onClose, Modifier.fillMaxWidth())
+}
+
+/**
+ * on이 true가 되면(또는 key가 바뀌면) 이 요소가 보이도록 스크롤을 내림.
+ * 대화를 읽어 나갈 때 지금 줄을 따라가는 데 씀.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.followWhen(on: Boolean, key: Any? = null): Modifier {
+    val r = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(on, key) {
+        if (on) { kotlinx.coroutines.delay(80); r.bringIntoView() }
+    }
+    return this.bringIntoViewRequester(r)
 }
 
 /** 화면 상태를 회전에도 유지하고 싶을 때 쓰는 간단한 정수 상태. */

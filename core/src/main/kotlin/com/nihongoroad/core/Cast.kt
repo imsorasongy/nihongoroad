@@ -34,8 +34,16 @@ object Cast {
         return "${g}_${age(d, s, level)}"
     }
 
-    /** 얼굴 그림 이름(확장자 없음). */
+    /** 학습자(내가 맡는 사람) 얼굴: 「의뢰인의 진실」 주인공 한서준(남)·윤서연(여). */
+    const val HERO_M = "face_hero_m"
+    const val HERO_F = "face_hero_f"
+
+    /**
+     * 얼굴 그림 이름(확장자 없음).
+     * 학습자 역할은 나이 든 역할(부장·교수 등)이 아니면 한서준·윤서연이 맡음.
+     */
     fun face(d: Dialogue, s: Int, level: Level?): String {
+        if (s == d.me && age(d, s, level) != 's') return if (d.sp.getOrNull(s)?.g == "m") HERO_M else HERO_F
         val b = bucket(d, s, level)
         val n = counts.getValue(b)
         var i = Math.floorMod((d.id + "#" + s).hashCode(), n)

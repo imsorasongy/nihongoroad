@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AI API 키(ai.xml)는 백업하지 않음. 나머지(진도)는 그대로 백업. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="ai.xml" />
+</full-backup-content>

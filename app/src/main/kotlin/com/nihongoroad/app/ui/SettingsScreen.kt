@@ -4,6 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -97,6 +103,45 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
             TonalButton("음성 데이터 설치", { openTtsInstall() }, Modifier.fillMaxWidth())
         }
 
+        AiSettingsCard(app)
+
+        if (app.tts.voices.isNotEmpty()) SurfaceCard {
+            Text("목소리", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
+            Text("누르면 그 목소리로 들려줘요. 대화에서는 남자·여자 목소리를 따로 써요.", fontSize = 12.5.sp, color = p.sub)
+            val sample = "こんにちは。今日もいっしょに日本語を勉強しましょう。"
+            var chosen by remember { mutableStateOf(app.tts.voiceName) }
+            val opts: List<Pair<String?, String>> = listOf<Pair<String?, String>>(null to "기본") +
+                app.tts.voices.mapIndexed { i, v ->
+                    val g = when (app.tts.genderOf(v)) { 'm' -> " 남"; 'f' -> " 여"; else -> "" }
+                    v.name to "목소리 ${i + 1}$g"
+                }
+            opts.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (name, label) ->
+                        val on = chosen == name
+                        Text(
+                            label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                            color = if (on) Color.White else Brand.Navy,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .background(if (on) Brand.Navy else Brand.Navy.copy(alpha = 0.10f))
+                                .clickable { chosen = name; app.updateVoice(name); app.tts.speak(sample) }
+                                .padding(vertical = 10.dp),
+                        )
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Text(
+                "더 자연스럽게 들으려면: 폰 설정 › 텍스트 음성 변환에서 기본 엔진을 'Google 음성 서비스'로 하고, 일본어 음성 데이터를 내려받으세요.",
+                fontSize = 12.5.sp, color = p.sub,
+            )
+            TonalButton("텍스트 음성 변환 설정 열기", {
+                try {
+                    context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: ActivityNotFoundException) { openTtsInstall() }
+            }, Modifier.fillMaxWidth())
+        }
+
         SurfaceCard {
             TonalButton("레벨 테스트 다시 보기", { app.restartOnboarding() }, Modifier.fillMaxWidth())
             Text("학습 기록은 그대로 두고 시작 레벨만 다시 정해요.", fontSize = 12.5.sp, color = p.sub)
@@ -118,6 +163,8 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
                 fontSize = 12.sp, color = p.sub,
             )
             Text("인터넷 없이 동작하고, 학습 기록은 이 폰 안에만 저장돼요.", fontSize = 12.sp, color = p.sub)
+            val ver = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" }
+            Text("앱 버전 $ver", fontSize = 12.sp, color = p.sub)
         }
     }
 

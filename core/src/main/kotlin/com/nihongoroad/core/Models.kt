@@ -128,6 +128,20 @@ class Content(val levels: Map<Level, LevelContent>) {
     private val readingById by lazy { allReading.associateBy { it.id } }
     private val dialogueById by lazy { allDialogue.associateBy { it.id } }
 
+    private val kanjiByChar by lazy { allKanji.filter { it.k.length == 1 }.associateBy { it.k[0] } }
+    private val vocabByChar by lazy {
+        val m = HashMap<Char, MutableList<Vocab>>()
+        for (v in allVocab) for (c in v.w.toSet()) if (c in kanjiByChar) m.getOrPut(c) { mutableListOf() } += v
+        m
+    }
+
+    /** 글자 하나에 해당하는 한자 카드. */
+    fun kanjiOf(c: Char): Kanji? = kanjiByChar[c]
+    /** 단어에 들어 있는 한자 카드들(나온 순서대로). */
+    fun kanjiIn(word: String): List<Kanji> = word.toList().distinct().mapNotNull { kanjiByChar[it] }
+    /** 이 한자가 들어간 단어(쉬운 레벨부터). */
+    fun vocabWith(c: Char): List<Vocab> = vocabByChar[c].orEmpty()
+
     fun levelOf(key: String): Level? = levelOfKey[key]
     fun vocab(id: String) = vocabById[id]
     fun kanji(id: String) = kanjiById[id]

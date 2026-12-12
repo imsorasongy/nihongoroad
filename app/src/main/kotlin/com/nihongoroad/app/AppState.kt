@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nihongoroad.app.data.ProgressStore
+import com.nihongoroad.core.AiConfig
+import com.nihongoroad.core.AiProvider
 import com.nihongoroad.core.Card
 import com.nihongoroad.core.Content
 import com.nihongoroad.core.ContentParser
@@ -26,7 +28,7 @@ import java.time.LocalDate
 /** 앱 전체 상태. 화면은 version이 바뀌면 다시 그림. */
 class AppState(private val context: Context) {
     val store = ProgressStore(context)
-    val tts = Tts(context)
+    val tts = Tts(context, store.get("voice"))
 
     var content by mutableStateOf<Content?>(null)
         private set
@@ -36,6 +38,37 @@ class AppState(private val context: Context) {
         private set
     var ttsRate by mutableStateOf(1.0f)
         private set
+
+    // AI 대화 연결. 키는 백업에서 빠지는 따로 된 저장소(ai.xml)에만 둠
+    private val aiPrefs = context.getSharedPreferences("ai", Context.MODE_PRIVATE)
+    var aiConfig by mutableStateOf(aiFor(AiProvider.parse(aiPrefs.getString("provider", null))))
+        private set
+    /** 성리나 대화 자막: 0 끔, 1 일본어, 2 일본어+한국어. */
+    var aiSubtitle by mutableIntStateOf(store.get("aiSub")?.toIntOrNull() ?: 0)
+        private set
+
+    /** 연결별로 따로 저장해 둔 키·모델. */
+    fun aiFor(p: AiProvider): AiConfig = AiConfig(
+        p,
+        aiPrefs.getString("key_${p.name}", "").orEmpty(),
+        aiPrefs.getString("model_${p.name}", null) ?: p.defaultModel,
+        aiPrefs.getString("base_${p.name}", null) ?: p.defaultBase,
+    )
+
+    fun updateAi(c: AiConfig) {
+        aiPrefs.edit()
+            .putString("provider", c.provider.name)
+            .putString("key_${c.provider.name}", c.key.trim())
+            .putString("model_${c.provider.name}", c.model.trim())
+            .putString("base_${c.provider.name}", c.base.trim())
+            .apply()
+        aiConfig = c
+    }
+
+    fun updateAiSubtitle(mode: Int) {
+        aiSubtitle = mode
+        store.put("aiSub", mode.toString())
+    }
     /** 진도가 바뀔 때마다 올라감. */
     var version by mutableIntStateOf(0)
         private set
@@ -64,6 +97,12 @@ class AppState(private val context: Context) {
         onboarded = store.get("onboarded") == "1"
         learnPace()
         content = loaded.first
+        loaded.first.levels.values.forEach { c ->
+            fun put(jp: String, kana: String) { if (jp.isNotBlank() && kana.isNotBlank()) tts.readings[jp.trim()] = kana }
+            c.vocab.forEach { put(it.ex, it.exr) }
+            c.grammar.forEach { g -> g.ex.forEach { put(it.jp, it.kana) } }
+            c.dialogue.forEach { d -> d.ln.forEach { put(it.jp, it.kana) } }
+        }
         version++
     }
 
@@ -156,6 +195,25 @@ class AppState(private val context: Context) {
         return next
     }
 
+    /** 미니테스트에서 틀린 항목: 내일 복습에 다시 나오게 함(간격을 1일로). 오늘 한 양에는 안 셈. */
+    fun relearn(key: String) {
+        val t = today()
+        val old = cards[key] ?: return
+        val next = old.copy(lapses = old.lapses + 1, interval = 1, due = t + 1, ease = maxOf(Srs.MIN_EASE, old.ease - 0.15), last = t)
+        cards[key] = next
+        store.saveCard(next, t)
+        version++
+    }
+
+    /** 오늘 미니테스트 결과(맞힌 수 to 문제 수). 안 봤으면 null. */
+    fun miniResult(): Pair<Int, Int>? = store.get("mini")?.split(':')?.takeIf { it.size == 3 && it[0].toLongOrNull() == today() }
+        ?.let { (it[1].toIntOrNull() ?: 0) to (it[2].toIntOrNull() ?: 0) }
+
+    fun saveMiniResult(right: Int, total: Int) {
+        store.put("mini", "${today()}:$right:$total")
+        version++
+    }
+
     fun markReadingDone(id: String) {
         val key = Keys.reading(id)
         if (done.add(key)) {
@@ -206,6 +264,12 @@ class AppState(private val context: Context) {
         ttsRate = r
         tts.rate = r
         store.put("ttsRate", r.toString())
+    }
+
+    /** 기본 목소리를 바꾸고 저장. null이면 엔진 기본값. */
+    fun updateVoice(name: String?) {
+        tts.voiceName = name
+        store.put("voice", name ?: "")
     }
 
     fun finishOnboarding(level: Level, minutes: Int) {

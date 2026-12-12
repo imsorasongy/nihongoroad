@@ -1,0 +1,515 @@
+package com.nihongoroad.app.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nihongoroad.app.AppState
+import com.nihongoroad.core.AiChat
+import com.nihongoroad.core.AiConfig
+import com.nihongoroad.core.AiError
+import com.nihongoroad.core.AiFix
+import com.nihongoroad.core.AiProvider
+import com.nihongoroad.core.AiTopic
+import com.nihongoroad.core.AiTurn
+import com.nihongoroad.core.ChatMsg
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val Rina = Brand.Dialogue
+
+/** 화면에 보이는 말 하나. 내 말의 교정은 성리나가 대답할 때 붙음. */
+private sealed interface Line {
+    data class Rina(val turn: AiTurn) : Line
+    data class Me(val text: String, val fix: AiFix? = null, val good: String? = null) : Line
+}
+
+/** 성리나와 AI 대화. 주제를 고르면 시작하고, 열 번 주고받으면 끝남. */
+@Composable
+fun AiTalkSession(app: AppState, onClose: () -> Unit, onStart: (Session) -> Unit) {
+    var topic by remember { mutableStateOf<AiTopic?>(null) }
+    val t = topic
+    if (t == null) {
+        SessionScaffold(app, "성리나와 대화", null, onClose, accent = Rina) {
+            AiTopicPicker(app) { topic = it }
+        }
+    } else {
+        AiChatView(app, t, onClose, onStart)
+    }
+}
+
+@Composable
+private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
+    val pal = palette()
+    SurfaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TalkingFace(app.tts, Rina, size = 72.dp)
+            Column(Modifier.weight(1f)) {
+                Text("리나랑 일본어로 이야기해요", fontWeight = FontWeight.Bold, color = pal.ink, fontSize = 16.sp)
+                Text(
+                    "${app.settings.level.label} 수준으로 말해요. 내가 한 말에서 틀린 곳은 바로 고쳐 줘요. 열 번 주고받으면 끝나요.",
+                    fontSize = 13.sp, color = pal.sub, lineHeight = 18.sp,
+                )
+            }
+        }
+    }
+    if (!app.aiConfig.ready) {
+        Text("먼저 AI를 연결해 주세요", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
+        AiSettingsCard(app)
+        return
+    }
+    Text("무엇에 대해 이야기할까요?", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
+    AiChat.topics.chunked(2).forEach { pair ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pair.forEach { tp ->
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(pal.card).clickable { onPick(tp) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Text(tp.ko, fontWeight = FontWeight.SemiBold, color = pal.ink, fontSize = 15.sp)
+                    Text(tp.ja, color = pal.sub, fontSize = 12.sp)
+                }
+            }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+    Text(
+        "연결: ${app.aiConfig.provider.label} · ${app.aiConfig.model}  (설정 탭에서 바꿀 수 있어요)",
+        fontSize = 12.sp, color = pal.sub, modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+@Composable
+private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onStart: (Session) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val cfg = remember { app.aiConfig }
+    val system = remember { AiChat.systemPrompt(app.settings.level, topic) }
+    val history = remember { mutableStateListOf(ChatMsg(true, AiChat.START)) }
+    val lines = remember { mutableStateListOf<Line>() }
+    // 자막을 끈 채로 지금 말을 엿본 단계(1 일본어, 2 한국어까지). 말이 바뀌면 다시 0
+    var peek by remember { mutableIntStateOf(0) }
+    var peeks by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var finished by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    val rinaTurns = lines.count { it is Line.Rina }
+
+    fun speak(text: String, slow: Boolean = false) {
+        val r = app.tts.rate
+        if (slow) app.tts.rate = r * 0.7f
+        app.tts.speak(text)
+        app.tts.rate = r
+    }
+
+    fun request() {
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                val h = history.toList()
+                val raw = withContext(Dispatchers.IO) { AiChat.send(cfg, system, h) }
+                val turn = AiChat.parseTurn(raw)
+                history += ChatMsg(false, raw)
+                val last = lines.lastOrNull()
+                if (last is Line.Me) lines[lines.lastIndex] = last.copy(fix = turn.fix, good = turn.good)
+                if (turn.kana.isNotBlank()) app.tts.readings[turn.ja.trim()] = turn.kana
+                lines += Line.Rina(turn)
+                peek = 0
+                speak(turn.ja)
+                if (turn.end || lines.count { it is Line.Rina } >= AiChat.TURNS) finished = true
+            } catch (e: AiError) {
+                error = e.message
+            } catch (e: Exception) {
+                error = "대답을 받지 못했어요. 다시 보내 보세요."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun send(text: String) {
+        val s = text.trim()
+        if (s.isEmpty() || loading || finished) return
+        app.tts.stop()
+        history += ChatMsg(true, s)
+        lines += Line.Me(s)
+        draft = ""
+        request()
+    }
+
+    LaunchedEffect(Unit) { request() }
+    val mic = rememberMic("리나에게 일본어로 대답해 보세요") { results -> results.firstOrNull()?.let(::send) }
+
+    // 대화가 끝나면 정리 화면(마지막 말은 끝까지 들려줌)
+    var showSummary by remember { mutableStateOf(false) }
+    LaunchedEffect(finished) {
+        if (!finished) return@LaunchedEffect
+        mic.stop()
+        delay(400)
+        while (app.tts.speaking) delay(200)
+        delay(600)
+        showSummary = true
+    }
+    if (showSummary) {
+        SessionScaffold(app, "성리나와 대화", null, onClose, accent = Rina) {
+            AiSummary(app, lines, peeks, onStart)
+            PinnedBottom { PrimaryButton("다 했어요", onClose, Modifier.fillMaxWidth(), color = Rina) }
+        }
+        return
+    }
+
+    BackHandler(onBack = onClose)
+    DisposableEffect(Unit) {
+        val start = System.currentTimeMillis()
+        onDispose {
+            app.tts.stop()
+            app.addStudySeconds((System.currentTimeMillis() - start) / 1000)
+        }
+    }
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
+
+    val pal = palette()
+    val v = rememberMouth(app.tts)
+    val lastRina = lines.lastOrNull { it is Line.Rina } as Line.Rina?
+    val lastMe = lines.lastOrNull { it is Line.Me } as Line.Me?
+    val subtitle = app.aiSubtitle
+    Column(Modifier.fillMaxSize().background(CallBg).statusBarsPadding().navigationBarsPadding()) {
+        // 위: 닫기, 이름과 통화 시간, 자막 버튼
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "끊기", tint = Color.White.copy(alpha = 0.8f)) }
+            Column(Modifier.weight(1f)) {
+                Text("성리나", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "%s · %02d:%02d · %d/%d".format(topic.ko, seconds / 60, seconds % 60, rinaTurns.coerceAtMost(AiChat.TURNS), AiChat.TURNS),
+                    color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                )
+            }
+            Text(
+                "자막 " + listOf("끔", "일본어", "일+한")[subtitle], color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = if (subtitle > 0) 0.22f else 0.1f))
+                    .clickable { app.updateAiSubtitle((subtitle + 1) % 3) }.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        // 가운데: 성리나 화면. 아래에 지금 하는 말만 자막으로
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFFF4EFE8))) {
+            SeongPortrait(v, Modifier.fillMaxSize(), upperBody = true)
+            if (app.tts.speaking) {
+                Text(
+                    "● 말하는 중", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp).clip(CircleShape).background(Rina.copy(alpha = 0.85f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // 내가 방금 한 말과 교정
+                val me = if (mic.listening && mic.partial.isNotBlank()) Line.Me(mic.partial) else lastMe
+                if (me != null) {
+                    MyCaption(me, pending = loading || mic.listening)
+                }
+                when {
+                    error != null -> Caption {
+                        Text(error!!, color = Color(0xFFFFB4A8), fontSize = 14.sp, textAlign = TextAlign.Center)
+                        Text("↻ 다시 보내기", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { request() }.padding(4.dp))
+                    }
+                    loading -> Caption { Text(if (lastRina == null) "연결하는 중…" else "리나가 생각하는 중…", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp) }
+                    lastRina != null -> {
+                        val shown = maxOf(subtitle, peek)
+                        Caption(Modifier.clickable { if (shown < 2) { peek = shown + 1; if (subtitle == 0 && peek == 1) peeks++ } }) {
+                            if (shown == 0) {
+                                Text("♪ 잘 들어 보세요 · 누르면 자막", color = Color.White.copy(alpha = 0.75f), fontSize = 13.5.sp)
+                            } else {
+                                Text(lastRina.turn.ja, color = Color.White, fontSize = 18.sp, lineHeight = 25.sp, textAlign = TextAlign.Center)
+                                if (shown >= 2 && lastRina.turn.ko.isNotBlank()) {
+                                    Text(lastRina.turn.ko, color = Color.White.copy(alpha = 0.75f), fontSize = 13.5.sp, textAlign = TextAlign.Center)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                Text("↻ 다시", color = CallAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { speak(lastRina.turn.ja) })
+                                Text("🐢 천천히", color = CallAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { speak(lastRina.turn.ja, slow = true) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 아래: 힌트, 마이크, 글로 쓰기, 끊기
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(pal.bg)
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val hints = lastRina?.turn?.hints.orEmpty()
+            if (hints.isNotEmpty() && !loading && !finished) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("힌트", fontSize = 12.sp, color = pal.sub)
+                    hints.take(2).forEach { h ->
+                        Text(
+                            h, fontSize = 12.5.sp, color = pal.ink, maxLines = 1,
+                            modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, pal.track, RoundedCornerShape(10.dp)).clickable { speak(h) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (typing) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("日本語で書いてみて") }, singleLine = true)
+                    PillButton("보내기", Rina) { send(draft) }
+                }
+            } else if (!finished) {
+                Box(Modifier.alpha(if (loading) 0.4f else 1f)) { MicButton(mic, Rina, size = 62.dp, idleLabel = if (loading) "리나가 대답하는 중" else "눌러서 대답하기") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (typing) "🎤 말로 하기" else "⌨ 글로 쓰기", color = pal.sub, fontSize = 13.sp,
+                    modifier = Modifier.clickable { mic.stop(); typing = !typing }.padding(6.dp),
+                )
+                Text(
+                    "통화 끝내기", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).background(Brand.Wrong).clickable { mic.stop(); app.tts.stop(); finished = true }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
+    }
+}
+
+private val CallBg = Color(0xFF15171D)
+private val CallAccent = Color(0xFFFFB8D4)
+
+/** 영상 위에 얹는 반투명 자막 칸. */
+@Composable
+private fun Caption(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+        content = content,
+    )
+}
+
+/** 내가 한 말(오른쪽 위 작은 칸)과 교정. */
+@Composable
+private fun MyCaption(me: Line.Me, pending: Boolean) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "나  ${me.text}", color = Color.White, fontSize = 14.sp,
+            modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Brand.Navy.copy(alpha = if (pending) 0.6f else 0.85f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+        me.fix?.let { FixCard(it, Modifier.widthIn(max = 300.dp).background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(10.dp))) }
+        me.good?.let { g ->
+            Text(
+                "✓ $g", color = Color.White, fontSize = 12.5.sp,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Brand.Right.copy(alpha = 0.9f)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+private val FixColor = Color(0xFFB45309)
+
+@Composable
+private fun FixCard(f: AiFix, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).background(FixColor.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text("✎ 고쳐 볼까요", color = FixColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("${f.wrong} → ${f.right}", color = FixColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        if (f.why.isNotBlank()) Text(f.why, color = FixColor, fontSize = 12.5.sp)
+    }
+}
+
+/** 대화가 끝나면: 고친 것, 새 단어, 대본 전체. */
+@Composable
+private fun AiSummary(app: AppState, lines: List<Line>, peeks: Int, onStart: (Session) -> Unit) {
+    val pal = palette()
+    val mine = lines.filterIsInstance<Line.Me>()
+    val fixes = mine.mapNotNull { it.fix }
+    val words = lines.filterIsInstance<Line.Rina>().flatMap { it.turn.words }.distinctBy { it.w }
+    SurfaceCard {
+        Text("대화 끝!", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = pal.ink)
+        Text(
+            "${mine.size}번 말했고, 그중 ${mine.size - fixes.size}번은 고칠 곳이 없었어요." +
+                if (peeks > 0) " 자막은 ${peeks}번 열어 봤어요." else "",
+            fontSize = 14.sp, color = pal.sub,
+        )
+    }
+    if (fixes.isNotEmpty()) SurfaceCard {
+        Text("고친 표현", fontWeight = FontWeight.Bold, color = pal.ink)
+        fixes.forEach { FixCard(it, Modifier.fillMaxWidth()) }
+    }
+    if (words.isNotEmpty()) {
+        val content = app.content
+        // 앱 단어장에 있는데 아직 안 배운 것은 바로 카드로 공부할 수 있게 함
+        val learnable = remember(words) {
+            content?.allVocab.orEmpty().filter { v -> words.any { it.w == v.w } && app.card(v.id) == null }.distinctBy { it.w }
+        }
+        SurfaceCard {
+            Text("리나가 쓴 단어", fontWeight = FontWeight.Bold, color = pal.ink)
+            words.forEach { w -> Text("${w.w}  ${w.r}  ·  ${w.ko}", fontSize = 14.sp, color = pal.ink) }
+            if (learnable.isNotEmpty()) {
+                TonalButton("이 중 ${learnable.size}개를 단어 카드로 공부하기", { onStart(Session.Cards("대화 속 단어", learnable.map { it.id })) }, Modifier.fillMaxWidth(), color = Rina)
+            }
+        }
+    }
+    SurfaceCard {
+        Text("대본 전체", fontWeight = FontWeight.Bold, color = pal.ink)
+        lines.forEach { l ->
+            when (l) {
+                is Line.Rina -> {
+                    Text("리나  ${l.turn.ja}", fontSize = 14.sp, color = pal.ink)
+                    if (l.turn.ko.isNotBlank()) Text(l.turn.ko, fontSize = 12.5.sp, color = pal.sub, modifier = Modifier.padding(start = 34.dp))
+                }
+                is Line.Me -> Text("나  ${l.text}", fontSize = 14.sp, color = Brand.Navy)
+            }
+        }
+    }
+}
+
+/** AI 연결 설정(설정 탭과 대화 시작 화면에서 같이 씀). */
+@Composable
+fun AiSettingsCard(app: AppState) {
+    val pal = palette()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var provider by remember { mutableStateOf(app.aiConfig.provider) }
+    var key by remember(provider) { mutableStateOf(app.aiFor(provider).key) }
+    var model by remember(provider) { mutableStateOf(app.aiFor(provider).model) }
+    var base by remember(provider) { mutableStateOf(app.aiFor(provider).base) }
+    var showKey by remember { mutableStateOf(false) }
+    var models by remember(provider) { mutableStateOf<List<String>>(emptyList()) }
+    var status by remember(provider) { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var busy by remember { mutableIntStateOf(0) }
+
+    fun save() = app.updateAi(AiConfig(provider, key, model, base))
+    fun open(url: String) {
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: ActivityNotFoundException) {}
+    }
+
+    SurfaceCard {
+        Text("AI 대화 연결", fontWeight = FontWeight.Bold, color = pal.ink)
+        SegmentRow(AiProvider.entries.map { it.label }, provider.ordinal, { i ->
+            provider = AiProvider.entries[i]
+            app.updateAi(app.aiFor(provider))
+        })
+        val help = when (provider) {
+            AiProvider.GEMINI -> "Google AI Studio에서 'Get API key'로 키를 만들어요. 결제 정보 없이 무료로 쓸 수 있지만 하루에 보낼 수 있는 횟수가 정해져 있어요(대화 한 번에 약 10번). 무료 등급은 대화 내용이 구글 서비스 개선에 쓰일 수 있어요."
+            AiProvider.CLAUDE -> "Claude Console에서 키를 만들고 크레딧을 충전해요. Claude 요금제(Pro·Max)와는 따로예요. Haiku 기준 대화 한 번에 1원 안팎이에요."
+            AiProvider.CUSTOM -> "OpenAI 형식(chat/completions)을 쓰는 서비스면 돼요. 예: OpenRouter(무료 모델은 이름 끝이 :free)."
+        }
+        Text(help, fontSize = 12.5.sp, color = pal.sub, lineHeight = 17.sp)
+        when (provider) {
+            AiProvider.GEMINI -> PillButton("키 만들러 가기 (aistudio.google.com)", Rina) { open("https://aistudio.google.com/apikey") }
+            AiProvider.CLAUDE -> PillButton("키 만들러 가기 (console.anthropic.com)", Rina) { open("https://console.anthropic.com/settings/keys") }
+            AiProvider.CUSTOM -> {
+                OutlinedTextField(base, { base = it; save() }, Modifier.fillMaxWidth(), label = { Text("주소") }, singleLine = true)
+            }
+        }
+        OutlinedTextField(
+            key, { key = it; save() }, Modifier.fillMaxWidth(), label = { Text("API 키") }, singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { Text(if (showKey) "숨기기" else "보기", fontSize = 12.sp, color = pal.sub, modifier = Modifier.clickable { showKey = !showKey }.padding(8.dp)) },
+        )
+        OutlinedTextField(model, { model = it; save() }, Modifier.fillMaxWidth(), label = { Text("모델") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(if (busy == 1) "불러오는 중…" else "모델 목록 불러오기", Rina) {
+                if (busy != 0) return@PillButton
+                busy = 1; status = null
+                scope.launch {
+                    try {
+                        models = withContext(Dispatchers.IO) { AiChat.listModels(AiConfig(provider, key, model, base)) }
+                        if (models.isEmpty()) status = false to "쓸 수 있는 모델이 없어요."
+                    } catch (e: AiError) { status = false to (e.message ?: "") } finally { busy = 0 }
+                }
+            }
+            PillButton(if (busy == 2) "확인 중…" else "연결 시험", Rina) {
+                if (busy != 0) return@PillButton
+                busy = 2; status = null
+                scope.launch {
+                    try {
+                        val r = withContext(Dispatchers.IO) {
+                            AiChat.send(AiConfig(provider, key, model, base), "Reply with one short Japanese greeting only.", listOf(ChatMsg(true, "こんにちは")))
+                        }
+                        status = true to "연결됐어요: ${r.trim().take(40)}"
+                    } catch (e: AiError) { status = false to (e.message ?: "") } finally { busy = 0 }
+                }
+            }
+        }
+        status?.let { (ok, msg) -> Text(msg, color = if (ok) Brand.Right else Brand.Wrong, fontSize = 13.sp) }
+        if (models.isNotEmpty()) {
+            Text("눌러서 고르기", fontSize = 12.sp, color = pal.sub)
+            models.take(30).chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { m ->
+                        Text(
+                            m, fontSize = 12.sp, maxLines = 1, textAlign = TextAlign.Center,
+                            color = if (m == model) Color.White else pal.ink,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (m == model) Rina else pal.chip).clickable { model = m; save() }
+                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Text("키는 이 폰에만 저장되고 백업되지 않아요. 대화 내용은 고른 AI 회사로 보내져요.", fontSize = 12.sp, color = pal.sub)
+    }
+}

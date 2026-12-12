@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -152,14 +150,14 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
 
     Column(
         Modifier.fillMaxSize().background(p.bg).padding(pad).verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // 날짜, 제목, 연속 학습일
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text("$date · ${settings.level.label} 과정", fontSize = 12.5.sp, color = p.sub)
-                Text("오늘의 ${settings.minutes}분", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                Text("오늘의 ${settings.minutes}분", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = p.ink)
             }
             if (streak > 0) {
                 Text(
@@ -174,10 +172,12 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Image(
                 painterResource(R.drawable.seong_head), contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFFEFE9DD)).border(2.dp, p.card, CircleShape),
+                modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFFEFE9DD)).border(2.dp, p.card, CircleShape),
             )
             val text = if (allDone) {
-                buildAnnotatedString { append("오늘 목표를 다 했어요!\n수고했어요. 같이 쉬어요!") }
+                buildAnnotatedString {
+                    append(if (app.miniResult() == null) "오늘 목표를 다 했어요!\n마지막으로 미니테스트 하나만 해요!" else "오늘 목표를 다 했어요!\n수고했어요. 같이 쉬어요!")
+                }
             } else {
                 buildAnnotatedString {
                     append("오늘 목표까지 ")
@@ -186,22 +186,22 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                 }
             }
             Text(
-                text, fontSize = 14.sp, lineHeight = 20.sp, color = p.ink,
+                text, fontSize = 13.sp, lineHeight = 18.sp, color = p.ink,
                 modifier = Modifier.clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)).background(p.card)
-                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
 
         // 진행 링과 이어서 하기
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(18.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val ratio = (studiedMin.toFloat() / settings.minutes).coerceIn(0f, 1f)
-            Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(104.dp)) {
-                    val w = 11.dp.toPx()
+            Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(84.dp)) {
+                    val w = 9.dp.toPx()
                     val tl = Offset(w / 2, w / 2)
                     val sz = Size(size.width - w, size.height - w)
                     drawArc(HomeColors.Navy.copy(alpha = 0.12f), 0f, 360f, false, tl, sz, style = Stroke(w))
@@ -210,57 +210,87 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         buildAnnotatedString {
-                            withStyle(SpanStyle(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = p.ink)) { append("$studiedMin") }
-                            withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.sub)) { append("/${settings.minutes}분") }
+                            withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = p.ink)) { append("$studiedMin") }
+                            withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.sub)) { append("/${settings.minutes}분") }
                         },
                     )
                     Text("${(ratio * 100).toInt()}% 완료", fontSize = 11.sp, color = p.sub)
                 }
             }
             Column(Modifier.weight(1f)) {
+                val mini = remember(v) { app.miniResult() }
                 val status = when {
-                    allDone -> "오늘 계획을 다 했어요. 더 하고 싶으면 아래 줄을 눌러요."
+                    allDone && mini == null -> "오늘 계획을 다 했어요. 오늘 배운 것을 미니테스트로 확인해 봐요."
+                    allDone -> "미니테스트 ${mini!!.second}문제 중 ${mini.first}개 맞혔어요. 더 하고 싶으면 아래 칸을 눌러요."
                     finished.isEmpty() -> "아래 줄을 눌러 원하는 것부터 해도 돼요."
                     else -> finished.joinToString(", ") { it.name }.let { it + topic(it) + " 다 했어요." }
                 }
                 Text(status, fontSize = 13.sp, color = p.sub, lineHeight = 18.sp)
-                if (!allDone) {
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { next?.start?.invoke()?.let(onStart) },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HomeColors.Navy, contentColor = Color.White),
-                    ) { Text("▶ 이어서 하기", fontSize = 15.5.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(8.dp))
+                val doneMini = allDone && mini != null
+                Button(
+                    onClick = { if (allDone) onStart(Session.MiniTest) else next?.start?.invoke()?.let(onStart) },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (doneMini) HomeColors.Navy.copy(alpha = 0.12f) else HomeColors.Navy,
+                        contentColor = if (doneMini) HomeColors.Navy else Color.White,
+                    ),
+                ) {
+                    Text(
+                        when { !allDone -> "▶ 이어서 하기"; doneMini -> "↻ 미니테스트 다시"; else -> "✎ 미니테스트" },
+                        fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
 
-        // 영역별 진행 막대. 줄을 누르면 그 영역부터 시작
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(horizontal = 14.dp, vertical = 6.dp)) {
-            areas.forEachIndexed { i, a ->
-                AreaRow(a, p) { a.start()?.let(onStart) }
-                if (i < areas.lastIndex) HorizontalDivider(color = p.line)
+        // 영역별 진행 막대. 두 칸씩 놓아 한 화면에 다 들어가게 함. 칸을 누르면 그 영역부터 시작
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            areas.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { a -> AreaCell(a, p, Modifier.weight(1f)) { a.start()?.let(onStart) } }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
+        }
+
+        // 성리나와 AI 대화(오늘 계획과 따로, 하고 싶을 때)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).clickable { onStart(Session.AiTalk) }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Image(
+                painterResource(R.drawable.seong_head), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFEFE9DD)),
+            )
+            Column(Modifier.weight(1f)) {
+                Text("성리나와 대화 · AI", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                Text("일본어로 이야기하고 틀린 곳을 바로 고쳐 받아요", fontSize = 12.sp, color = p.sub, maxLines = 1)
+            }
+            Text("›", fontSize = 20.sp, color = p.sub)
         }
     }
 }
 
 @Composable
-private fun AreaRow(a: Area, p: HomePalette, onClick: () -> Unit) {
+private fun AreaCell(a: Area, p: HomePalette, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        modifier.clip(RoundedCornerShape(16.dp)).background(p.card).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(a.color.copy(alpha = 0.12f)),
+            Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(a.color.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) { Text(a.icon, color = a.color, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp) }
         Column(Modifier.weight(1f)) {
             Row {
-                Text(a.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f))
-                Text("${a.done} / ${a.total}", fontSize = 12.5.sp, color = p.sub)
+                Text(a.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("${a.done}/${a.total}", fontSize = 12.sp, color = p.sub, maxLines = 1)
             }
             Spacer(Modifier.height(6.dp))
             val r = if (a.total == 0) 0f else (a.done.toFloat() / a.total).coerceIn(0f, 1f)
@@ -268,6 +298,5 @@ private fun AreaRow(a: Area, p: HomePalette, onClick: () -> Unit) {
                 Box(Modifier.fillMaxWidth(r).height(5.dp).clip(RoundedCornerShape(3.dp)).background(a.color))
             }
         }
-        Text("›", fontSize = 18.sp, color = p.sub.copy(alpha = 0.6f), modifier = Modifier.width(10.dp))
     }
 }

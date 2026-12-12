@@ -90,14 +90,14 @@ class ContentTest {
             assertTrue(c.vocab.size > 300, "$lv vocab ${c.vocab.size}")
             assertTrue(c.kanji.size > 50, "$lv kanji")
             assertTrue(c.grammar.size > 50, "$lv grammar")
-            assertEquals(12, c.reading.size)
-            assertEquals(20, c.dialogue.size, "$lv dialogue")
+            assertEquals(25, c.reading.size, "$lv reading")
+            assertEquals(25, c.dialogue.size, "$lv dialogue")
         }
-        assertEquals(100, content.allDialogue.size)
+        assertEquals(125, content.allDialogue.size)
         assertEquals(7640, content.allVocab.size)
         assertEquals(2041, content.allKanji.size)
         assertEquals(651, content.allGrammar.size)
-        assertEquals(60, content.allReading.size)
+        assertEquals(125, content.allReading.size)
     }
 
     @Test fun contentIsWellFormed() {
@@ -138,6 +138,20 @@ class ContentTest {
         }
     }
 
+    @Test fun readingPagesKeepTextAndFitBudget() {
+        for (r in content.allReading) {
+            val pages = ReadingPages.split(r.jp)
+            assertTrue(pages.isNotEmpty(), r.id)
+            // 나눠도 글자는 하나도 빠지거나 늘지 않음
+            assertEquals(r.jp.filterNot { it.isWhitespace() }, pages.flatten().joinToString("").filterNot { it.isWhitespace() }, r.id)
+            for (p in pages) {
+                val n = p.sumOf { it.length }
+                assertTrue(n <= ReadingPages.BUDGET || ReadingPages.sentences(p.joinToString("")).size == 1, "${r.id} page $n")
+            }
+        }
+        assertEquals(listOf("「はい。」と言った。", "いいえ。"), ReadingPages.sentences("「はい。」と言った。いいえ。"))
+    }
+
     @Test fun dialogueFacesDifferAndMatchGender() {
         for (d in content.allDialogue) {
             val lv = content.levelOf(Keys.dialogue(d.id))
@@ -146,6 +160,8 @@ class ContentTest {
             assertTrue(f0 != f1, "${d.id} same face $f0")
             for ((s, f) in listOf(0 to f0, 1 to f1)) {
                 val g = if (d.sp[s].g == "m") "m" else "f"
+                // 학습자는 한서준·윤서연
+                if (s == d.me && Cast.age(d, s, lv) != 's') { assertEquals("face_hero_$g", f, d.id); continue }
                 assertTrue(f.startsWith("face_${g}_"), "${d.id} $s $f")
                 val (bucket, n) = f.removePrefix("face_").let { it.substringBeforeLast('_') to it.substringAfterLast('_').toInt() }
                 assertTrue(n in 1..Cast.counts.getValue(bucket), f)
@@ -154,6 +170,51 @@ class ContentTest {
         // 부장·교수는 나이 든 얼굴
         val boss = Dialogue("x", "t", sp = listOf(Speaker("部長", "부장", "m"), Speaker("キム", "김", "f")), ln = emptyList())
         assertTrue(Cast.face(boss, 0, Level.N2).startsWith("face_m_s_"))
+    }
+
+    @Test fun miniTestUsesTodaysItems() {
+        val today = 500L
+        val n5 = content[Level.N5]
+        val keys = n5.vocab.take(8).map { it.id } + n5.kanji.take(3).map { it.id } + n5.grammar.take(2).map { Keys.grammar(it.id) }
+        val old = n5.vocab.drop(100).take(5).map { it.id }
+        val cards = (keys.map { Card(it, reps = 1, interval = 1, due = today + 1, last = today) } +
+            old.map { Card(it, reps = 3, interval = 9, due = today + 9, last = today - 10) }).associateBy { it.key }
+        val qs = Sessions.miniTest(content, Progress(cards = cards), today, 10, Random(3))
+        assertEquals(10, qs.size)
+        assertTrue(qs.all { it.key in keys }, "오늘 본 것만")
+        assertTrue(qs.all { it.answer in it.options.indices && it.options.toSet().size == it.options.size })
+        assertTrue(qs.any { it.sub == "알맞은 일본어는?" }, "뜻→단어 문제 포함")
+        // 오늘 한 것이 없으면 빈 목록
+        assertTrue(Sessions.miniTest(content, Progress(), today, 10, Random(3)).isEmpty())
+    }
+
+    @Test fun drillMixesTypesAndKanjiInWords() {
+        val n5 = content[Level.N5]
+        val vocab = n5.vocab.filter { it.ex.contains(it.w) }.take(9).map { it.id }
+        val kanji = n5.kanji.take(3).map { it.id }
+        val weakKey = vocab.first()
+        val cards = mapOf(weakKey to Card(weakKey, reps = 6, lapses = 5, interval = 1))
+        val qs = Sessions.drill(content, vocab + kanji, Progress(cards = cards), Random(5))
+        assertTrue(qs.all { it.key in vocab + kanji && it.answer in it.options.indices })
+        assertTrue(qs.any { it.sub == "빈칸에 알맞은 단어는?" && it.prompt.contains("＿＿") }, "예문 빈칸")
+        assertTrue(qs.any { it.audio != null }, "듣기")
+        assertTrue(qs.any { it.sub == "알맞은 일본어는?" }, "뜻→일본어")
+        assertEquals(2, qs.count { it.key == weakKey }, "약한 단어는 두 문제")
+        assertTrue(qs.filter { it.key in kanji }.any { it.sub.startsWith("읽는 법은?") }, "한자는 단어 안에서")
+        // 빈칸 문제의 오답은 예문에 들어 있지 않음
+        for (q in qs.filter { it.sub == "빈칸에 알맞은 단어는?" }) {
+            assertEquals(1, q.options.count { q.prompt.replace("＿＿", it) == content.vocab(q.key)!!.ex })
+        }
+        // 한자 읽기 문제는 한국식 훈음이 아니라 일본어 음독·훈독을 물음
+        for (k in content.allKanji.take(300)) {
+            val q = QuestionFactory.kanji(k, content[Level.N5].kanji + content[Level.N4].kanji, Random(k.id.hashCode())) ?: continue
+            val right = q.options[q.answer]
+            assertTrue(right in k.on || right in k.kun.map { QuestionFactory.kun(it) }, "${k.k} $right")
+            assertTrue(q.options.none { it == k.ko })
+        }
+        assertEquals("ひと(つ)", QuestionFactory.kun("ひと.つ"))
+        assertEquals(listOf(weakKey), Sessions.weak(Progress(cards = cards)).map { it.key })
+        assertTrue(content.kanjiIn("学生").map { it.k } == listOf("学", "生"))
     }
 
     @Test fun thirtyMinutesAlternatesReadingAndDialogue() {

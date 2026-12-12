@@ -45,6 +45,34 @@ object QuestionFactory {
         )
     }
 
+    /** 거꾸로: 한국어 뜻을 보고 일본어 단어를 고름(떠올리기 연습). */
+    fun reverse(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
+        val same = pool.asSequence().filter { it.pos == v.pos && koMain(it.ko) != koMain(v.ko) }.shuffled(rnd)
+        val any = pool.asSequence().filter { koMain(it.ko) != koMain(v.ko) }.shuffled(rnd)
+        return build(
+            QType.MEANING, v.id, koMain(v.ko), "알맞은 일본어는?", null,
+            v.w, (same + any).map { it.w }, "${v.w}（${v.r}）= ${v.ko}", rnd,
+        )
+    }
+
+    /** 예문 빈칸: 예문에서 그 단어를 빈칸으로 만들고 알맞은 단어를 고름. 예문에 단어가 그대로 없으면 null. */
+    fun cloze(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
+        if (v.ex.isBlank() || v.w.isBlank() || !v.ex.contains(v.w)) return null
+        val blank = v.ex.replaceFirst(v.w, "＿＿")
+        val same = pool.asSequence().filter { it.pos == v.pos && it.w != v.w && !v.ex.contains(it.w) }.shuffled(rnd)
+        return build(
+            QType.MEANING, v.id, blank, "빈칸에 알맞은 단어는?", null,
+            v.w, same.map { it.w }, "${v.ex}\n${v.exr}\n${v.exko}", rnd,
+        )?.copy(explain = "${v.w}（${v.r}）= ${v.ko}\n${v.ex}\n${v.exko}")
+    }
+
+    /** 한자를 단어 안에서: 이 한자가 들어간 단어의 읽기를 고름. key는 한자 카드. */
+    fun kanjiInWord(k: Kanji, word: Vocab, pool: List<Vocab>, rnd: Random): Question? =
+        reading(word, pool, rnd)?.copy(
+            key = k.id, sub = "읽는 법은?",
+            explain = "${word.w}（${word.r}）= ${word.ko}\n${kanjiLine(k)}",
+        )
+
     fun reading(v: Vocab, pool: List<Vocab>, rnd: Random): Question? {
         if (!hasKanji(v.w)) return null
         val n = v.r.length
@@ -59,11 +87,30 @@ object QuestionFactory {
         )
     }
 
-    fun kanji(k: Kanji, pool: List<Kanji>, rnd: Random): Question? = build(
-        QType.KANJI, k.id, k.k, "뜻과 음은?", null,
-        k.ko, pool.asSequence().shuffled(rnd).map { it.ko },
-        "${k.k}: ${k.ko} · 음 ${k.on.joinToString("、")} · 훈 ${k.kun.joinToString("、")}", rnd,
-    )
+    /** 훈독 표기 정리: 'ひと.つ' → 'ひと(つ)', 앞뒤 '-' 제거. */
+    fun kun(s: String): String = s.trim('-').let { if ('.' in it) it.substringBefore('.') + "(" + it.substringAfter('.') + ")" else it }
+
+    /** 한자 설명 한 줄: 음독·훈독과 뜻. */
+    fun kanjiLine(k: Kanji): String =
+        "${k.k}: 음 ${k.on.joinToString("、").ifBlank { "-" }} · 훈 ${k.kun.joinToString("、") { kun(it) }.ifBlank { "-" }}" +
+            (k.m.ifBlank { k.ko }.let { " — $it" })
+
+    /**
+     * 한자 읽기: 음독이나 훈독 하나를 고름(한국식 훈음이 아니라 일본어 읽기).
+     * 오답은 다른 한자의 같은 종류 읽기 중 이 한자에 없는 것.
+     */
+    fun kanji(k: Kanji, pool: List<Kanji>, rnd: Random): Question? {
+        val useOn = k.on.isNotEmpty() && (k.kun.isEmpty() || rnd.nextBoolean())
+        val mine = (k.on + k.kun.map { kun(it) }).toSet()
+        val right = if (useOn) k.on.first() else kun(k.kun.firstOrNull() ?: return null)
+        val others = pool.asSequence().filter { it.id != k.id }.shuffled(rnd)
+            .mapNotNull { o -> if (useOn) o.on.firstOrNull() else o.kun.firstOrNull()?.let { kun(it) } }
+            .filter { it !in mine }
+        return build(
+            QType.KANJI, k.id, k.k, if (useOn) "음독(소리 읽기)은?" else "훈독(뜻 읽기)은?", null,
+            right, others, kanjiLine(k), rnd,
+        )
+    }
 
     fun grammar(g: Grammar, drill: Drill, rnd: Random): Question {
         val idx = drill.opts.indices.shuffled(rnd)
