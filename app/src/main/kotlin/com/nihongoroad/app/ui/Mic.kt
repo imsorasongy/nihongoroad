@@ -62,6 +62,12 @@ class Mic internal constructor() {
     /** 이 폰에서 음성 인식을 아예 못 쓰면 true. */
     var unavailable by mutableStateOf(false)
         internal set
+    /** 길게 듣기: 잠깐 멈춰도 끊지 않고, ■를 눌러야 끝남. 지금까지 들린 말. */
+    var heard by mutableStateOf("")
+        internal set
+    /** 길게 듣기 방식인지. */
+    var continuous = false
+        internal set
     internal var startFn: () -> Unit = {}
     internal var stopFn: () -> Unit = {}
 
@@ -70,9 +76,12 @@ class Mic internal constructor() {
 }
 
 @Composable
-fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
+fun rememberMic(prompt: String, continuous: Boolean = false, onResult: (List<String>) -> Unit): Mic {
     val context = LocalContext.current
-    val mic = remember { Mic() }
+    val mic = remember { Mic().also { it.continuous = continuous } }
+    // 길게 듣기 상태: holding은 사용자가 ■를 누르기 전까지 true, finishing은 ■를 누른 뒤 마지막 결과를 기다리는 중
+    val hold = remember { object { var holding = false; var finishing = false; var empties = 0; val segs = mutableListOf<List<String>>() } }
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val result by rememberUpdatedState(onResult)
     val inApp = remember { SpeechRecognizer.isRecognitionAvailable(context) }
     val recognizer = remember { if (inApp) runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull() else null }
@@ -94,16 +103,69 @@ fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
             mic.unavailable = true
         }
     }
-    fun listenInApp() {
+    fun listenInApp(fresh: Boolean = true) {
         val r = recognizer ?: return openDialog()
         mic.error = null
         mic.partial = ""
+        if (fresh) {
+            mic.heard = ""
+            hold.segs.clear()
+            hold.holding = mic.continuous
+            hold.finishing = false
+            hold.empties = 0
+        }
         r.startListening(
             baseIntent()
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                // 말 사이 쉬는 시간을 넉넉히(지키지 않는 폰도 있어서 길게 듣기에선 다시 듣기로 이어 감)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                .apply {
+                    // 안드로이드 13+: 끊지 않고 한 번에 길게 들으며 구간마다 결과를 줌(다시 시작하는 틈에 말이 빠지지 않음).
+                    // 이 기능을 모르는 인식기는 그냥 무시하고 예전처럼 끊어서, 아래의 다시 듣기로 이어 감.
+                    if (mic.continuous && android.os.Build.VERSION.SDK_INT >= 33) {
+                        putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
+                        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 120_000L)
+                    }
+                },
         )
         mic.listening = true
+    }
+    /** 길게 듣기를 끝내고 들린 말을 넘김. */
+    fun deliver() {
+        if (!hold.holding && !hold.finishing) return
+        hold.holding = false
+        hold.finishing = false
+        mic.listening = false
+        mic.level = 0f
+        mic.partial = ""
+        val text = mic.heard.trim()
+        if (text.isEmpty()) { mic.error = "잘 못 들었어요. 다시 눌러서 말해 주세요."; return }
+        // 후보: 가장 그럴듯한 것 + 구간 하나씩 다른 후보로 바꾼 것(최대 5개)
+        val best = hold.segs.map { it.first() }
+        val out = linkedSetOf(text)
+        for ((i, alts) in hold.segs.withIndex()) for (a in alts.drop(1)) {
+            if (out.size >= 5) break
+            out += best.toMutableList().also { it[i] = a }.joinToString(" ").trim()
+        }
+        result(out.toList())
+    }
+    /** 구간 하나를 더함. alts는 그 구간의 후보(첫째가 가장 그럴듯함). */
+    fun addSeg(alts: List<String>) {
+        val a = alts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (a.isEmpty()) return
+        hold.segs += a
+        mic.heard = hold.segs.joinToString(" ") { it.first() }
+    }
+    fun append(t: String) = addSeg(listOf(t))
+    /** 한 구간이 끝났을 때: 최종 결과가 중간 결과보다 짧으면(말이 빠지면) 중간 결과를 씀. */
+    fun takeSegment(b: Bundle?) {
+        val all = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        val fin = all.firstOrNull().orEmpty().trim()
+        val part = mic.partial.trim()
+        addSeg(if (part.length > fin.length) listOf(part) + all else all)
+        mic.partial = ""
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) listenInApp() else openDialog()
@@ -111,13 +173,21 @@ fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
 
     mic.startFn = {
         when {
+            mic.listening && hold.holding -> {
+                // ■: 지금 말하던 것까지 받고 끝냄. 결과가 안 오면 잠시 뒤 지금까지 들린 것으로 끝냄.
+                hold.holding = false
+                hold.finishing = true
+                // 말하던 마지막 부분까지 결과로 받으려고 cancel이 아니라 stopListening. 1.5초 안에 안 오면 중간 결과로 끝냄.
+                recognizer?.stopListening()
+                main.postDelayed({ if (hold.finishing) { append(mic.partial); deliver() } }, 1500)
+            }
             mic.listening -> recognizer?.stopListening()
             recognizer == null -> openDialog()
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> listenInApp()
             else -> permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    mic.stopFn = { if (mic.listening) recognizer?.cancel(); mic.listening = false; mic.level = 0f }
+    mic.stopFn = { hold.holding = false; hold.finishing = false; if (mic.listening) recognizer?.cancel(); mic.listening = false; mic.level = 0f }
 
     DisposableEffect(recognizer) {
         recognizer?.setRecognitionListener(object : RecognitionListener {
@@ -127,6 +197,20 @@ fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { mic.level = 0f }
             override fun onError(error: Int) {
+                if (hold.finishing) { append(mic.partial); return deliver() }
+                if (hold.holding) {
+                    // 구간이 실패해도 그때까지 들린 중간 결과는 살림
+                    val hadWords = mic.partial.isNotBlank()
+                    append(mic.partial)
+                    mic.partial = ""
+                    val fatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                        error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                    if (hadWords) hold.empties = 0
+                    // 잠깐 쉰 것·인식기가 바빴던 것: 계속 들음. 오래 아무 말이 없으면 끝냄.
+                    if (!fatal && ++hold.empties < 5) { main.postDelayed({ if (hold.holding) listenInApp(fresh = false) }, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 150L else 0L); return }
+                    if (mic.heard.isNotBlank()) return deliver()
+                }
+                hold.holding = false
                 mic.listening = false
                 mic.level = 0f
                 when (error) {
@@ -140,6 +224,14 @@ fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
                 }
             }
             override fun onResults(results: Bundle?) {
+                if (mic.continuous && !hold.holding && !hold.finishing) return // 이미 끝낸 뒤 늦게 온 결과
+                if (hold.holding || hold.finishing) {
+                    takeSegment(results)
+                    hold.empties = 0
+                    if (hold.finishing) return deliver()
+                    main.post { if (hold.holding) listenInApp(fresh = false) }
+                    return
+                }
                 mic.listening = false
                 mic.level = 0f
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
@@ -149,6 +241,14 @@ fun rememberMic(prompt: String, onResult: (List<String>) -> Unit): Mic {
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { mic.partial = it }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
+            // 안드로이드 13+ 길게 듣기: 구간 결과와 세션 끝
+            override fun onSegmentResults(segmentResults: Bundle) {
+                if (hold.holding || hold.finishing) { takeSegment(segmentResults); hold.empties = 0 }
+            }
+            override fun onEndOfSegmentedSession() {
+                if (hold.finishing) { append(mic.partial); deliver() }
+                else if (hold.holding) main.post { if (hold.holding) listenInApp(fresh = false) }
+            }
         })
         onDispose { recognizer?.destroy() }
     }
@@ -174,11 +274,16 @@ fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌
             ) { Text(if (mic.listening) "■" else "🎤", fontSize = (size.value * 0.4f).sp, color = Color.White) }
         }
         Text(
-            if (mic.listening) "듣고 있어요… 다 말하면 기다리거나 눌러요" else idleLabel,
+            when {
+                !mic.listening -> idleLabel
+                mic.continuous -> "듣고 있어요… 다 말하면 ■를 눌러요"
+                else -> "듣고 있어요… 다 말하면 기다리거나 눌러요"
+            },
             fontSize = 13.sp, color = if (mic.listening) Brand.Wrong else pal.sub,
         )
-        if (mic.listening && mic.partial.isNotBlank()) {
-            Text(mic.partial, fontSize = 17.sp, color = pal.ink, textAlign = TextAlign.Center)
+        val shown = (mic.heard + " " + mic.partial).trim()
+        if (mic.listening && shown.isNotBlank()) {
+            Text(shown, fontSize = 17.sp, color = pal.ink, textAlign = TextAlign.Center)
         }
         mic.error?.let { Text(it, fontSize = 13.sp, color = Brand.Wrong, textAlign = TextAlign.Center) }
     }

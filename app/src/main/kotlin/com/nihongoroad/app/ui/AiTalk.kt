@@ -106,6 +106,10 @@ private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
         AiSettingsCard(app)
         return
     }
+    OutlinedTextField(
+        app.myName, { app.updateMyName(it) }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text("리나가 부를 내 이름") }, placeholder = { Text("예: 민수 (비우면 리나가 물어봐요)") },
+    )
     Text("무엇에 대해 이야기할까요?", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
     AiChat.topics.chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,7 +135,7 @@ private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
 private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onStart: (Session) -> Unit) {
     val scope = rememberCoroutineScope()
     val cfg = remember { app.aiConfig }
-    val system = remember { AiChat.systemPrompt(app.settings.level, topic) }
+    val system = remember { AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName) }
     val history = remember { mutableStateListOf(ChatMsg(true, AiChat.START)) }
     val lines = remember { mutableStateListOf<Line>() }
     // 자막을 끈 채로 지금 말을 엿본 단계(1 일본어, 2 한국어까지). 말이 바뀌면 다시 0
@@ -161,12 +165,13 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                 val turn = AiChat.parseTurn(raw)
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
-                if (last is Line.Me) lines[lines.lastIndex] = last.copy(fix = turn.fix, good = turn.good)
+                if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = turn.heard.ifBlank { last.text }, fix = turn.fix, good = turn.good)
                 if (turn.kana.isNotBlank()) app.tts.readings[turn.ja.trim()] = turn.kana
                 lines += Line.Rina(turn)
                 peek = 0
                 speak(turn.ja)
-                if (turn.end || lines.count { it is Line.Rina } >= AiChat.TURNS) finished = true
+                // AI가 일찍 끝내자고 해도 정한 횟수까지는 계속함
+                if (lines.count { it is Line.Rina } >= AiChat.TURNS) finished = true
             } catch (e: AiError) {
                 error = e.message
             } catch (e: Exception) {
@@ -177,18 +182,19 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         }
     }
 
-    fun send(text: String) {
+    /** 내 말 보내기. 음성이면 인식 후보를 모두 보내서 AI가 대화에 맞는 것을 고르게 함. */
+    fun send(text: String, candidates: List<String> = emptyList()) {
         val s = text.trim()
         if (s.isEmpty() || loading || finished) return
         app.tts.stop()
-        history += ChatMsg(true, s)
+        history += ChatMsg(true, AiChat.userMessage(listOf(s) + candidates))
         lines += Line.Me(s)
         draft = ""
         request()
     }
 
     LaunchedEffect(Unit) { request() }
-    val mic = rememberMic("리나에게 일본어로 대답해 보세요") { results -> results.firstOrNull()?.let(::send) }
+    val mic = rememberMic("리나에게 일본어로 대답해 보세요", continuous = true) { results -> results.firstOrNull()?.let { send(it, results) } }
 
     // 대화가 끝나면 정리 화면(마지막 말은 끝까지 들려줌)
     var showSummary by remember { mutableStateOf(false) }

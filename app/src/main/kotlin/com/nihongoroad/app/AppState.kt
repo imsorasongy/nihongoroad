@@ -65,6 +65,13 @@ class AppState(private val context: Context) {
         aiConfig = c
     }
 
+    /** 성리나가 부를 내 이름(비우면 대화에서 물어봄). */
+    var myName by mutableStateOf(store.get("myName").orEmpty())
+        private set
+    fun updateMyName(n: String) {
+        myName = n
+        store.put("myName", n.trim())
+    }
     fun updateAiSubtitle(mode: Int) {
         aiSubtitle = mode
         store.put("aiSub", mode.toString())

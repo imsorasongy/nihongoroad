@@ -49,6 +49,11 @@ val levelInfo = mapOf(
 fun OnboardingFlow(app: AppState) {
     var minutes by rememberSaveable { mutableIntStateOf(app.settings.minutes) }
     var testing by rememberSaveable { mutableStateOf(false) }
+    var intro by rememberSaveable { mutableStateOf(true) }
+    if (intro) {
+        RinaIntro(app) { intro = false }
+        return
+    }
     if (testing) {
         PlacementScreen(app, onCancel = { testing = false }) { level -> app.finishOnboarding(level, minutes) }
         return

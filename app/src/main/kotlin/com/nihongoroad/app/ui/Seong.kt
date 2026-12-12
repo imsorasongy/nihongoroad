@@ -103,6 +103,7 @@ fun rememberMouth(tts: Tts): Int {
 @Composable
 fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean = false) {
     val img = ImageBitmap.imageResource(R.drawable.seong_full)
+    val room = ImageBitmap.imageResource(R.drawable.seong_room)
     val patches = mouthRes.map { if (it == 0) null else ImageBitmap.imageResource(it) }
     var prev by remember { mutableStateOf(M_CLOSED) }
     var cur by remember { mutableStateOf(M_CLOSED) }
@@ -116,13 +117,23 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
     }
     val t = fade.value
     Canvas(modifier) {
-        val crop = if (upperBody) bodyCrop(size, img.width.toFloat(), img.height.toFloat()) else Rect(332f, 90f, 712f, 470f)
+        // 집 배경을 화면에 꽉 채움(가운데 기준으로 자름)
+        val bs = maxOf(size.width / room.width, size.height / room.height)
+        val bw = room.width * bs
+        val bh = room.height * bs
+        drawImage(
+            room,
+            dstOffset = IntOffset(((size.width - bw) / 2).roundToInt(), ((size.height - bh) / 2).roundToInt()),
+            dstSize = IntSize(bw.roundToInt(), bh.roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
+        // 투명 성리나 그림: crop(그림 좌표)이 화면에 오도록 통째로 늘려 그림. crop이 그림 밖이어도 배경이 보임.
+        val crop = if (upperBody) bodyCrop(size) else Rect(332f, 90f, 712f, 470f)
         val scale = size.width / crop.width
         drawImage(
             img,
-            srcOffset = IntOffset(crop.left.roundToInt(), crop.top.roundToInt()),
-            srcSize = IntSize(crop.width.roundToInt(), crop.height.roundToInt()),
-            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+            dstOffset = IntOffset((-crop.left * scale).roundToInt(), (-crop.top * scale).roundToInt()),
+            dstSize = IntSize((img.width * scale).roundToInt(), (img.height * scale).roundToInt()),
             filterQuality = FilterQuality.High,
         )
         if (t < 1f) patches[prev]?.let { drawPatch(it, crop, scale, 1f - t) }
@@ -141,13 +152,10 @@ private fun DrawScope.drawPatch(p: ImageBitmap, crop: Rect, scale: Float, alpha:
     )
 }
 
-/** 화면 비율에 맞춰 상반신(머리 위부터)을 자름. */
-private fun bodyCrop(view: Size, iw: Float, ih: Float): Rect {
-    val top = 30f
-    var cw = 660f
-    var ch = cw * view.height / view.width
-    if (ch > ih - top) { ch = ih - top; cw = ch * view.width / view.height }
-    if (cw > iw) { cw = iw; ch = cw * view.height / view.width }
-    val left = (512f - cw / 2).coerceIn(0f, iw - cw)
-    return Rect(left, top, left + cw, top + ch)
+/** 상반신: 가로 660(그림 좌표)이 화면 폭에 맞고, 그림 아래(가슴)가 화면 아래에 붙게 함. 화면이 길면 머리 위로 배경이 보임. */
+private fun bodyCrop(view: Size): Rect {
+    val cw = 660f
+    val ch = cw * view.height / view.width
+    val left = 512f - cw / 2
+    return Rect(left, 1024f - ch, left + cw, 1024f)
 }

@@ -40,6 +40,8 @@ data class AiWord(val w: String, val r: String, val ko: String)
 data class AiTurn(
     val ja: String,
     val ko: String,
+    /** 음성 인식 후보 중 AI가 학습자가 말했다고 본 문장(후보가 없으면 빈칸). */
+    val heard: String = "",
     /** ja의 히라가나 읽기. 입 모양을 맞출 때 씀. */
     val kana: String = "",
     val fix: AiFix? = null,
@@ -54,7 +56,8 @@ data class ChatMsg(val fromUser: Boolean, val text: String)
 
 data class AiTopic(val ko: String, val ja: String)
 
-class AiError(message: String) : Exception(message)
+/** status·raw: 서버가 거절했을 때 HTTP 코드와 원래 응답(다시 시도할지 정할 때 씀). */
+class AiError(message: String, val status: Int = 0, val raw: String = "") : Exception(message)
 
 /** 성리나와 하는 AI 대화: 지시문, 요청 만들기, 응답 읽기. 네트워크 말고는 순수 Kotlin이라 시험할 수 있음. */
 object AiChat {
@@ -81,17 +84,37 @@ object AiChat {
         Level.N1 to "Speak naturally like a native speaker, any vocabulary. Up to three sentences.",
     )
 
-    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS): String = """
-You are 성리나 (Seong Rina), a cheerful Korean woman in her twenties who speaks fluent Japanese. You are chatting in Japanese with a Korean learner at JLPT ${level.label} level. Topic: ${topic.ja}.
+    const val CANDIDATES = "[CANDIDATES]"
+
+    /** 학습자 말을 AI에게 보낼 글로. 인식 후보가 여럿이면 번호를 붙여 모두 보냄. */
+    fun userMessage(candidates: List<String>): String {
+        val c = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return if (c.size <= 1) c.firstOrNull().orEmpty()
+        else CANDIDATES + "\n" + c.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n")
+    }
+
+    private fun nameLine(name: String) = name.trim().let {
+        if (it.isEmpty()) "You do not know the learner's name. In your first message, ask their name; after they tell you, call them by it with さん."
+        else "The learner's name is \"$it\". Call them by this name in katakana with さん (for example 민수 → ミンスさん)."
+    }
+
+    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS, learnerName: String = ""): String = """
+Who is who:
+- You are Rina: 성리나 in Korean, リナ in Japanese (call yourself リナ). A cheerful Korean woman in her twenties who speaks fluent Japanese.
+- The user is a different person: a Korean learner of Japanese at JLPT ${level.label} level. The learner is NOT Rina. Never call the learner リナ or リナさん.
+- ${nameLine(learnerName)}
+- You are chatting in Japanese, like a video call between friends. Topic: ${topic.ja}.
 
 How you speak ("ja"):
 - ${levelStyle.getValue(level)}
 - Stay on the topic, react to what the learner said, and end with a question so the learner can answer.
+- Never repeat, quote, or restate the learner's sentence back to them. Answer with your own new content (your feelings, opinion, or a short story of your own), then ask something new. Never ask a question you already asked.
 - The conversation lasts $turns of your turns. On turn $turns, close the conversation warmly with no question and set "end" to true.
-- When the learner's message is $START, greet them and open the topic. Give no correction.
+- When the learner's message is $START, greet them, introduce yourself as リナ, and open the topic. Give no correction.
 
 How you check the learner's message:
 - The text comes from speech recognition: ignore punctuation, spaces, and kana/kanji spelling, and never correct likely recognition errors (homophones).
+- The message may start with "$CANDIDATES" followed by numbered recognition candidates (best guess first). Decide which one the learner most likely said, given the conversation and their level, treat it as their message, and copy it into "heard". Without candidates, "heard" is an empty string.
 - If grammar, particles, conjugation, or word choice is wrong or unnatural, put the single most important correction in "fix": "wrong" is the exact fragment the learner said, "right" is the corrected fragment, "why" is one short sentence in Korean. Then "good" is null.
 - If it is fine, "fix" is null and "good" is a short Korean compliment (under 20 characters).
 - If the learner writes or says Korean, "fix" shows how to say it in Japanese ("wrong" = their Korean, "right" = Japanese, "why" = "이렇게 말해요"), then reply to the meaning.
@@ -103,7 +126,7 @@ Other fields:
 - "words": up to three words from your "ja" that may be new at this level, with hiragana reading "r" and Korean meaning "ko".
 
 Reply with one JSON object only, no code fences, no other text:
-{"ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],"end":false}
+{"heard":"","ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],"end":false}
 """.trim()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -133,6 +156,7 @@ Reply with one JSON object only, no code fences, no other text:
             ja = s(obj, "ja").orEmpty(),
             ko = s(obj, "ko").orEmpty(),
             kana = s(obj, "kana").orEmpty(),
+            heard = s(obj, "heard").orEmpty(),
             fix = fix,
             good = if (fix == null) s(obj, "good") else null,
             hints = hints.take(3),
@@ -151,12 +175,23 @@ Reply with one JSON object only, no code fences, no other text:
         put("max_tokens", 1024)
         put("system", system)
         put("messages", messages(history))
-        put("output_config", buildJsonObject { put("effort", "low") })
+        // 짧은 회화라 빨리 답하게: 생각을 끌 수 있는 모델은 끄고, 생각 정도는 가장 낮게
+        when {
+            model.startsWith("claude-haiku-4") || model.startsWith("claude-3") -> {} // 옛 모델은 생각·effort 설정을 안 받음
+            else -> {
+                put("output_config", buildJsonObject { put("effort", "low") })
+                when {
+                    model.contains("haiku") -> put("thinking", buildJsonObject { put("type", "disabled") })
+                    model.startsWith("claude-sonnet-5-5") -> put("thinking", buildJsonObject { put("type", "between_tools") })
+                }
+            }
+        }
         if (wantsFallback(model)) put("fallbacks", "default")
     }.toString()
 
-    fun openAiBody(model: String, system: String, history: List<ChatMsg>): String = buildJsonObject {
+    fun openAiBody(model: String, system: String, history: List<ChatMsg>, reasoning: String? = null): String = buildJsonObject {
         put("model", model)
+        if (reasoning != null) put("reasoning_effort", reasoning)
         put("messages", buildJsonArray {
             add(buildJsonObject { put("role", "system"); put("content", system) })
             messages(history).forEach { add(it) }
@@ -222,9 +257,38 @@ Reply with one JSON object only, no code fences, no other text:
             http("${cfg.base.trimEnd('/')}/v1/messages", claudeHeaders(cfg) + if (wantsFallback(cfg.model)) mapOf("anthropic-beta" to "server-side-fallback-2026-07-01") else emptyMap(),
                 claudeBody(cfg.model, system, history), cfg.provider),
         )
+        AiProvider.GEMINI -> sendGemini(cfg, system, history)
         else -> parseOpenAi(
             http("${cfg.base.trimEnd('/')}/chat/completions", mapOf("Authorization" to "Bearer ${cfg.key.trim()}"), openAiBody(cfg.model, system, history), cfg.provider),
         )
+    }
+
+    /** Gemini가 받아 준 생각 끄기 값(모델마다). 처음 한 번만 찾아봄. */
+    private val geminiReasoning = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Gemini: 답하기 전 생각하는 단계를 끄거나 줄여서 빨리 답하게 함.
+     * 모델마다 받는 값이 달라서("none"은 2.5, "minimal"은 3 계열) 거절되면 다음 값으로, 다 안 되면 설정 없이 보냄.
+     */
+    private fun sendGemini(cfg: AiConfig, system: String, history: List<ChatMsg>): String {
+        val url = "${cfg.base.trimEnd('/')}/chat/completions"
+        val auth = mapOf("Authorization" to "Bearer ${cfg.key.trim()}")
+        val known = geminiReasoning[cfg.model]
+        val tries = if (known != null) listOf(known.takeIf { it != "-" }) else listOf("none", "minimal", "low", null)
+        var last: AiError? = null
+        for (r in tries) {
+            try {
+                val out = parseOpenAi(http(url, auth, openAiBody(cfg.model, system, history, r), cfg.provider))
+                geminiReasoning[cfg.model] = r ?: "-"
+                return out
+            } catch (e: AiError) {
+                // 생각 설정 때문에 거절된 것만 다음 값으로(키가 틀린 것 등은 바로 알림)
+                val aboutReasoning = Regex("reason|think|budget", RegexOption.IGNORE_CASE).containsMatchIn(e.raw)
+                if (e.status != 400 || r == null || !aboutReasoning) throw e
+                last = e
+            }
+        }
+        throw last ?: AiError("대답을 받지 못했어요.")
     }
 
     /** 이 키로 쓸 수 있는 모델 이름들. 대화에 맞지 않는 것(그림·음성·임베딩)은 뺌. */
@@ -265,7 +329,7 @@ Reply with one JSON object only, no code fences, no other text:
             }
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw AiError(errorMessage(provider, code, text))
+            if (code !in 200..299) throw AiError(errorMessage(provider, code, text), code, text)
             return text
         } catch (e: AiError) {
             throw e
