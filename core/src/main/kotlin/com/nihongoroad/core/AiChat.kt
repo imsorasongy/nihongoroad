@@ -16,6 +16,8 @@ import java.net.URL
 
 /** AI 대화에 쓸 연결. 무료로 바로 쓸 수 있는 Gemini가 기본. */
 enum class AiProvider(val label: String, val defaultModel: String, val defaultBase: String) {
+    /** 폰 안의 구글 AI(Gemini Nano). 키·인터넷 없이 됨. 앱(PhoneAi)에서 보냄. */
+    PHONE("폰 AI", "gemini-nano", "-"),
     GEMINI("Gemini (무료)", "gemini-flash-latest", "https://generativelanguage.googleapis.com/v1beta/openai"),
     CLAUDE("Claude", "claude-haiku-5-5", "https://api.anthropic.com"),
     CUSTOM("직접 입력", "", "https://openrouter.ai/api/v1"),
@@ -28,7 +30,7 @@ enum class AiProvider(val label: String, val defaultModel: String, val defaultBa
 
 /** key는 폰 안에만 저장. base는 직접 입력일 때만 씀. */
 data class AiConfig(val provider: AiProvider, val key: String, val model: String, val base: String = provider.defaultBase) {
-    val ready: Boolean get() = key.isNotBlank() && model.isNotBlank() && base.isNotBlank()
+    val ready: Boolean get() = provider == AiProvider.PHONE || (key.isNotBlank() && model.isNotBlank() && base.isNotBlank())
 }
 
 /** 내 말에서 고칠 곳 하나. */
@@ -128,6 +130,31 @@ Other fields:
 Reply with one JSON object only, no code fences, no other text:
 {"heard":"","ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],"end":false}
 """.trim()
+
+    // ---------- 폰 AI(작은 모델): 짧은 지시문, 대답과 번역만 ----------
+
+    /** 폰 AI용 짧은 지시문. 작은 모델이라 교정·힌트 없이 대답과 한국어 번역만 받음. */
+    fun phoneSystemPrompt(level: Level, topic: AiTopic, learnerName: String = ""): String {
+        val name = learnerName.trim().let { if (it.isEmpty()) "" else " The learner's name is \"$it\"; call them by it in katakana with さん." }
+        return "You are リナ (Rina), a cheerful Korean woman who speaks fluent Japanese. You chat in Japanese with a Korean learner of Japanese (JLPT ${level.label}) about ${topic.ja}.$name " +
+            "${levelStyle.getValue(level)} React to what the learner said with your own thoughts, then ask one new question. Never call the learner リナ.\n" +
+            "Reply in exactly two lines:\nJA: (your Japanese)\nKO: (natural Korean translation)"
+    }
+
+    /** 폰 AI에 보낼 학습자 말: 시작 신호와 인식 후보 목록을 작은 모델이 알아듣게 바꿈. */
+    fun phoneUserText(text: String): String = when {
+        text == START -> "Start the conversation: greet me, introduce yourself as リナ, and ask me a question about the topic."
+        text.startsWith(CANDIDATES) -> text.lines().drop(1).firstOrNull()?.substringAfter(". ")?.trim().orEmpty()
+        else -> text
+    }
+
+    /** 폰 AI의 "JA: … / KO: …" 대답을 읽음. 형식이 다르면 글 전체를 일본어 대사로 봄. */
+    fun parsePhone(raw: String): AiTurn {
+        val lines = raw.lines().map { it.trim() }
+        fun after(tag: String) = lines.firstOrNull { it.startsWith(tag, ignoreCase = true) }?.substring(tag.length)?.trim()?.trimStart(':', '：')?.trim()
+        val ja = after("JA") ?: lines.filter { it.isNotEmpty() && !it.startsWith("KO", true) }.joinToString(" ").trim()
+        return AiTurn(ja = ja.trim('"', '「', '」').ifBlank { raw.trim() }, ko = after("KO").orEmpty())
+    }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -253,6 +280,7 @@ Reply with one JSON object only, no code fences, no other text:
 
     /** 대화를 보내고 성리나의 대답(AI가 보낸 글)을 받음. 화면 스레드에서 부르면 안 됨. */
     fun send(cfg: AiConfig, system: String, history: List<ChatMsg>): String = when (cfg.provider) {
+        AiProvider.PHONE -> throw AiError("폰 AI는 앱에서 보내요.")
         AiProvider.CLAUDE -> parseClaude(
             http("${cfg.base.trimEnd('/')}/v1/messages", claudeHeaders(cfg) + if (wantsFallback(cfg.model)) mapOf("anthropic-beta" to "server-side-fallback-2026-07-01") else emptyMap(),
                 claudeBody(cfg.model, system, history), cfg.provider),

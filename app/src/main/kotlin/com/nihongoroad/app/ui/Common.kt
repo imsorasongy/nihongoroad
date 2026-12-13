@@ -1,6 +1,7 @@
 package com.nihongoroad.app.ui
 
 import androidx.activity.compose.BackHandler
+import com.nihongoroad.app.VoiceSpec
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +64,7 @@ fun SessionScaffold(
     onClose: () -> Unit,
     accent: Color = Brand.Navy,
     count: String? = null,
+    actions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -91,6 +93,7 @@ fun SessionScaffold(
                 Spacer(Modifier.weight(1f))
             }
             if (count != null) Text(count, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            actions?.invoke()
         }
         CompositionLocalProvider(LocalBottomSlot provides bottom) {
             Column(
@@ -189,6 +192,9 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
         )
     }
+    // 입력식: 읽기를 직접 씀(가나로 답할 수 있는 문제만)
+    val typeAns = remember(q, app.typing) { if (app.typing && audio == null) typingAnswers(app, q.options[q.answer], q.key) else null }
+    if (typeAns != null) { TypingAnswer(app, q, typeAns, onNext); return }
     // 답을 고른 뒤에는 선택지를 치워서 '다음' 버튼이 바로 손 닿는 곳에 오게 함
     if (chosen == null) q.options.forEachIndexed { i, opt ->
         val c = chosen
@@ -236,8 +242,40 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
     }
 }
 
+/** 입력식 문제: 로마자로 쳐도 가나로 바뀜. 틀리면 정답과 내가 쓴 답을 나란히 보여 줌. */
+@Composable
+private fun TypingAnswer(app: AppState, q: Question, answers: List<String>, onNext: (Boolean) -> Unit) {
+    var text by remember(q) { mutableStateOf("") }
+    var result by remember(q) { mutableStateOf<Boolean?>(null) }
+    val p = palette()
+    val r = result
+    if (r == null) {
+        KanaField(text, { text = it }, "읽기를 쓰세요 (로마자로 쳐도 돼요)", big = true)
+        PinnedBottom { PrimaryButton("확인", { result = answers.any { sameKana(text, it) } }, Modifier.fillMaxWidth(), enabled = text.isNotBlank()) }
+    } else {
+        val right = q.options[q.answer]
+        SurfaceCard {
+            Text(if (r) "✓ 정답이에요" else "✕ 아쉬워요", color = if (r) Brand.Right else Brand.Wrong, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            if (!r) Text("내가 쓴 답: ${com.nihongoroad.core.Romaji.finish(text)}", fontSize = 14.sp, color = p.sub)
+            Text("정답: ${answers.first()}" + (if (answers.first() != right) "（$right）" else ""), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Brand.Right)
+            val explain = q.explain.lines().filter { it.isNotBlank() }
+            if (explain.isNotEmpty()) Text(explain.joinToString("\n"), fontSize = 13.5.sp, color = p.sub)
+        }
+        LaunchedEffect(q) { app.tts.speak(answers.first()) }
+        PinnedBottom { PrimaryButton("다음", { onNext(r) }, Modifier.fillMaxWidth(), color = if (r) Brand.Right else Brand.Navy) }
+    }
+}
+
+/** 공부를 마친 화면이 뜨면 레벨업·배지를 확인하라고 알림(MainShell이 넣어 줌). */
+/** 화면 깊은 곳(말풍선 등)에서 앱 상태가 필요할 때. */
+val LocalAppState = staticCompositionLocalOf<AppState?> { null }
+
+val LocalCheer = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 fun DoneView(title: String, lines: List<String>, onClose: () -> Unit) {
+    val cheer = LocalCheer.current
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(500); cheer?.invoke() }
     Spacer(Modifier.height(24.dp))
     Text("おつかれさま！", fontSize = 28.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -264,3 +302,23 @@ fun Modifier.followWhen(on: Boolean, key: Any? = null): Modifier {
 @Composable
 fun rememberIndex(key: Any?): androidx.compose.runtime.MutableIntState =
     rememberSaveable(key) { androidx.compose.runtime.mutableIntStateOf(0) }
+
+
+/**
+ * 곧 읽을 글을 VOICEVOX로 미리 만들어 둠(듣기 버튼을 누르면 바로 나오게).
+ * 목소리가 나중에 준비되면 그때 다시 만듦.
+ */
+@Composable
+fun Prefetch(app: AppState, key: Any?, items: () -> List<Pair<String, VoiceSpec?>>) {
+    val vvState = app.voicevox.state
+    androidx.compose.runtime.LaunchedEffect(key, vvState) { app.tts.prefetch(items()) }
+}
+
+/** 단어·한자·문법 하나에서 읽어 줄 글들(화면의 듣기 버튼과 같은 글). */
+fun speakTextsOf(item: Any?): List<String> = when (item) {
+    is com.nihongoroad.core.Vocab -> listOf(com.nihongoroad.app.wordSay(item.w, item.r), item.ex)
+    is com.nihongoroad.core.Kanji -> item.w.map { com.nihongoroad.app.wordSay(it.getOrElse(0) { "" }, it.getOrElse(1) { "" }) } +
+        listOf(com.nihongoroad.core.Kana.toHiragana(item.on.joinToString("、")), item.kun.joinToString("、") { it.trim('-').replace(".", "") })
+    is com.nihongoroad.core.Grammar -> item.ex.map { it.jp }
+    else -> emptyList()
+}.filter { it.isNotBlank() }

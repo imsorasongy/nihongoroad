@@ -27,6 +27,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +53,14 @@ private data class Row4(val key: String, val main: String, val sub: String, val 
 
 /** 라이브러리에서 연 상세 화면. */
 sealed interface Detail {
-    data class V(val v: Vocab) : Detail
-    data class K(val k: Kanji) : Detail
-    data class G(val g: Grammar) : Detail
+    /** list: 옆으로 밀어 넘길 목록(라이브러리에서 연 경우 그 목록). */
+    data class V(val v: Vocab, val list: List<Vocab> = emptyList()) : Detail
+    data class K(val k: Kanji, val list: List<Kanji> = emptyList()) : Detail
+    data class G(val g: Grammar, val list: List<Grammar> = emptyList()) : Detail
     data class R(val r: Reading) : Detail
     data class D(val d: Dialogue) : Detail
+    data object Book : Detail
+    data object AllBadges : Detail
 }
 
 @Composable
@@ -92,6 +96,16 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("라이브러리", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+                // 내 단어장 줄
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFE0A100).copy(alpha = 0.16f)).clickable { onOpen(Detail.Book) }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("📒", fontSize = 20.sp)
+                    Text("내 단어장", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB7860B), modifier = Modifier.weight(1f))
+                    Text("›", fontSize = 20.sp, color = Color(0xFFB7860B))
+                }
                 // 단어·한자·문법·독해 탭
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.track).padding(4.dp)) {
                     listOf("단어", "한자", "문법", "독해", "대화").forEachIndexed { i, t ->
@@ -123,9 +137,9 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
                 Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(p.card).clickable {
                     onOpen(
                         when (val x = r.item) {
-                            is Vocab -> Detail.V(x)
-                            is Kanji -> Detail.K(x)
-                            is Grammar -> Detail.G(x)
+                            is Vocab -> Detail.V(x, rows.mapNotNull { it.item as? Vocab })
+                            is Kanji -> Detail.K(x, rows.mapNotNull { it.item as? Kanji })
+                            is Grammar -> Detail.G(x, rows.mapNotNull { it.item as? Grammar })
                             is Reading -> Detail.R(x)
                             else -> Detail.D(x as Dialogue)
                         }
@@ -169,22 +183,62 @@ private fun status(app: AppState, key: String): String {
     }
 }
 
+/** 단어·한자·문법은 옆으로 밀면 목록의 앞뒤 항목으로 넘어감. */
 @Composable
 fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
+    val items: List<Detail> = remember(d) {
+        when (d) {
+            is Detail.V -> d.list.map { Detail.V(it) }
+            is Detail.K -> d.list.map { Detail.K(it) }
+            is Detail.G -> d.list.map { Detail.G(it) }
+            else -> emptyList()
+        }
+    }
+    val start = remember(d) {
+        when (d) {
+            is Detail.V -> d.list.indexOf(d.v)
+            is Detail.K -> d.list.indexOf(d.k)
+            is Detail.G -> d.list.indexOf(d.g)
+            else -> -1
+        }
+    }
+    if (items.size < 2 || start < 0) { DetailPage(app, d, onClose, null); return }
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = start) { items.size }
+    LaunchedEffect(pager.currentPage) { app.tts.stop() }
+    // 옆으로 넘길 다음 몇 개도 미리 만들어 둠
+    Prefetch(app, pager.currentPage) {
+        (pager.currentPage + 1..(pager.currentPage + 3).coerceAtMost(items.lastIndex)).flatMap { i ->
+            when (val x = items[i]) { is Detail.V -> speakTextsOf(x.v); is Detail.K -> speakTextsOf(x.k); is Detail.G -> speakTextsOf(x.g); else -> emptyList() }
+        }.map { it to null }
+    }
+    androidx.compose.foundation.pager.HorizontalPager(pager, key = { it }) { i ->
+        DetailPage(app, items[i], onClose, "${i + 1} / ${items.size}")
+    }
+}
+
+@Composable
+private fun DetailPage(app: AppState, d: Detail, onClose: () -> Unit, count: String?) {
     val title = when (d) {
         is Detail.V -> "단어"
         is Detail.K -> "한자"
         is Detail.G -> "문법"
         is Detail.R -> "독해"
         is Detail.D -> "대화"
+        else -> ""
     }
-    SessionScaffold(app, title, null, onClose) {
+    val star: (@Composable () -> Unit)? = when (d) {
+        is Detail.V -> { { StarButton(app, d.v.id) } }
+        is Detail.K -> { { StarButton(app, d.k.id) } }
+        else -> null
+    }
+    SessionScaffold(app, title, null, onClose, count = count, actions = star) {
         when (d) {
             is Detail.V -> { BigText(d.v.w); VocabBack(app, d.v) }
             is Detail.K -> { BigText(d.k.k); KanjiBack(app, d.k) }
             is Detail.G -> GrammarLesson(app, d.g)
             is Detail.R -> ReadingBody(app, d.r)
             is Detail.D -> DialogueDetail(app, d.d)
+            else -> {}
         }
         app.content?.levelOf(
             when (d) {
@@ -193,6 +247,7 @@ fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
                 is Detail.G -> Keys.grammar(d.g.id)
                 is Detail.R -> Keys.reading(d.r.id)
                 is Detail.D -> Keys.dialogue(d.d.id)
+                else -> ""
             }
         )?.let { lv: Level -> Text("JLPT ${lv.label}", style = MaterialTheme.typography.labelMedium) }
     }

@@ -21,6 +21,12 @@ import com.nihongoroad.core.Planner
 import com.nihongoroad.core.Progress
 import com.nihongoroad.core.Settings
 import com.nihongoroad.core.Srs
+import com.nihongoroad.core.Badge
+import com.nihongoroad.core.Badges
+import com.nihongoroad.core.LevelInfo
+import com.nihongoroad.core.Totals
+import com.nihongoroad.core.Vocab
+import com.nihongoroad.core.Xp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -29,6 +35,22 @@ import java.time.LocalDate
 class AppState(private val context: Context) {
     val store = ProgressStore(context)
     val tts = Tts(context, store.get("voice"))
+    /** AI 대화에서 리나 목소리를 VOICEVOX로(폰 안에서 만듦). */
+    val voicevox = Voicevox(context, tts).also { tts.external = it }
+    /** VOICEVOX 목소리를 쓸지. 처음부터 켜져 있음(끄면 폰 TTS). */
+    var rinaVoicevox by mutableStateOf(store.get("rinaVv") != "0")
+        private set
+    fun updateRinaVoicevox(on: Boolean) {
+        rinaVoicevox = on
+        tts.useExternal = on
+        store.put("rinaVv", if (on) "1" else "0")
+        if (on) voicevox.prepare()
+    }
+    init {
+        tts.useExternal = rinaVoicevox
+        // 켜져 있으면 앱을 열 때 목소리를 준비(처음이면 내려받기)
+        if (rinaVoicevox) voicevox.prepare()
+    }
 
     var content by mutableStateOf<Content?>(null)
         private set
@@ -92,6 +114,8 @@ class AppState(private val context: Context) {
             }
             Triple(c, store.loadCards(), store.doneKeys())
         }
+        stars = withContext(Dispatchers.IO) { store.stars() }
+        val mine = withContext(Dispatchers.IO) { store.myWords() }
         cards = loaded.second
         done = loaded.third
         settings = Settings(
@@ -102,8 +126,10 @@ class AppState(private val context: Context) {
         ttsRate = store.get("ttsRate")?.toFloatOrNull() ?: 1.0f
         tts.rate = ttsRate
         onboarded = store.get("onboarded") == "1"
+        typing = store.get("typing") == "1"
         learnPace()
         content = loaded.first
+        applyMyWords(mine)
         loaded.first.levels.values.forEach { c ->
             fun put(jp: String, kana: String) { if (jp.isNotBlank() && kana.isNotBlank()) tts.readings[jp.trim()] = kana }
             c.vocab.forEach { put(it.ex, it.exr) }
@@ -264,6 +290,7 @@ class AppState(private val context: Context) {
         store.put("minutes", s.minutes.toString())
         store.put("level", s.level.label)
         store.put("includeLower", if (s.includeLower) "1" else "0")
+        content?.setUserVocab(myWords, s.level)
         version++
     }
 
@@ -299,6 +326,123 @@ class AppState(private val context: Context) {
         version++
     }
 
+    // ───── 단어장: 별표, 내 단어 ─────
+    private var stars: MutableMap<String, Long> = LinkedHashMap()
+    fun starred(): List<String> = stars.keys.toList()
+    fun isStarred(key: String) = key in stars
+    fun toggleStar(key: String) {
+        val on = key !in stars
+        if (on) stars[key] = System.currentTimeMillis() else stars.remove(key)
+        store.setStar(key, on, System.currentTimeMillis())
+        version++
+    }
+
+    var myWords by mutableStateOf<List<Vocab>>(emptyList())
+        private set
+
+    private fun applyMyWords(list: List<Vocab>) {
+        myWords = list
+        content?.setUserVocab(list, settings.level)
+    }
+
+    /** 내 단어 추가. 바로 복습에 들어감. 같은 단어가 이미 있으면 그 키를 돌려줌. */
+    fun addMyWord(w: String, r: String, ko: String, ex: String = ""): String {
+        myWords.firstOrNull { it.w == w.trim() }?.let { return it.id }
+        val v = Vocab("u:" + System.currentTimeMillis().toString(36), w.trim(), r.trim(), ko.trim(), "", ex.trim())
+        store.addMyWord(v, System.currentTimeMillis())
+        applyMyWords(listOf(v) + myWords)
+        addToReview(v.id)
+        return v.id
+    }
+
+    fun deleteMyWord(id: String) {
+        store.deleteMyWord(id)
+        cards.remove(id)
+        stars.remove(id)
+        applyMyWords(myWords.filter { it.id != id })
+        version++
+    }
+
+    /** 복습에 넣기: 아직 카드가 없으면 오늘 복습할 카드로 만듦. 이미 있으면 내일 다시 나오게 함. */
+    fun addToReview(key: String) {
+        val t = today()
+        val old = cards[key]
+        val next = old?.copy(due = minOf(old.due, t)) ?: Card(key, due = t, last = t)
+        cards[key] = next
+        store.saveCard(next, t)
+        version++
+    }
+
+    // ───── 문제 푸는 방식: 객관식 / 입력식 ─────
+    var typing by mutableStateOf(false)
+        private set
+    fun updateTyping(on: Boolean) {
+        typing = on
+        store.put("typing", if (on) "1" else "0")
+    }
+
+    // ───── 레벨과 배지 ─────
+    fun totals(): Totals {
+        val t = store.totals()
+        val days = store.activeDays()
+        val keys = cards.keys
+        return Totals(
+            newVocab = t[LOG_NEW_V] ?: 0, newKanji = t[LOG_NEW_K] ?: 0, newGrammar = t[LOG_NEW_G] ?: 0,
+            reviews = t[LOG_REVIEW] ?: 0, readings = t[LOG_READ] ?: 0, dialogues = t[LOG_DIALOGUE] ?: 0,
+            listens = t[LOG_LISTEN] ?: 0, speaks = t[LOG_SPEAK] ?: 0, aiTalks = t[LOG_AI] ?: 0,
+            mocks = t[LOG_MOCK] ?: 0, mockPassed = store.mockPassedCount(),
+            activeDays = days.size, bestStreak = Xp.bestStreak(days),
+            vocabCards = keys.count { it.startsWith("v:") || it.startsWith("u:") },
+            kanjiCards = keys.count { it.startsWith("k:") }, grammarCards = keys.count { it.startsWith("g:") },
+        )
+    }
+
+    fun levelInfo(t: Totals = totals()): LevelInfo = Xp.level(Xp.of(t))
+
+    /** 배지를 받은 날(못 받았으면 null). */
+    fun badgeDay(id: String): Long? = store.get("badge_$id")?.toLongOrNull()
+
+    /** 축하할 일: 레벨업 또는 새 배지. */
+    sealed interface Cheer {
+        data class LevelUp(val from: Int, val info: LevelInfo) : Cheer
+        data class NewBadge(val badge: Badge) : Cheer
+    }
+
+    /**
+     * 공부를 마칠 때 부름. 새로 오른 레벨과 새로 받은 배지를 돌려주고 '본 것'으로 기록.
+     * 이 기능이 생기기 전 기록은 처음 한 번 조용히 기록만 함(한꺼번에 축하가 쏟아지지 않게).
+     */
+    fun takeCheers(): List<Cheer> {
+        val t = totals()
+        val info = levelInfo(t)
+        val earned = Badges.all.filter { it.earned(t) }
+        if (store.get("gamifyInit") == null) {
+            store.put("gamifyInit", "1")
+            store.put("seenLevel", info.level.toString())
+            earned.forEach { store.put("badge_${it.id}", today().toString()) }
+            return emptyList()
+        }
+        val out = ArrayList<Cheer>()
+        val seen = store.get("seenLevel")?.toIntOrNull() ?: 1
+        if (info.level > seen) {
+            out += Cheer.LevelUp(seen, info)
+            store.put("seenLevel", info.level.toString())
+        }
+        earned.filter { badgeDay(it.id) == null }.forEach {
+            store.put("badge_${it.id}", today().toString())
+            out += Cheer.NewBadge(it)
+        }
+        if (out.isNotEmpty()) version++
+        return out
+    }
+
+    // ───── 모의고사 ─────
+    fun mockRecords(level: Level) = store.mocks(level.label)
+    fun saveMock(level: Level, score: Int, passed: Boolean) {
+        store.addMock(today(), level.label, score, passed)
+        log(LOG_MOCK)
+    }
+
     /** 연속 학습 일수(오늘 아직 안 했으면 어제까지 센 값). */
     fun streak(): Int {
         val days = store.activeDays().toSet()
@@ -319,6 +463,8 @@ class AppState(private val context: Context) {
         const val LOG_SPEAK = "speak"
         const val LOG_DIALOGUE = "dlg"
         const val LOG_SECONDS = "sec"
+        const val LOG_AI = "ai"
+        const val LOG_MOCK = "mock"
         const val PACE_WINDOW_DAYS = 14
         val PACE_KINDS = listOf("vocab", "kanji", "grammar", "review", "listen", "speak", "read", "dialogue")
     }

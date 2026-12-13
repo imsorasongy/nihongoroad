@@ -90,14 +90,16 @@ class ContentTest {
             assertTrue(c.vocab.size > 300, "$lv vocab ${c.vocab.size}")
             assertTrue(c.kanji.size > 50, "$lv kanji")
             assertTrue(c.grammar.size > 50, "$lv grammar")
-            assertEquals(25, c.reading.size, "$lv reading")
-            assertEquals(25, c.dialogue.size, "$lv dialogue")
+            // N5·N4 25편, N3·N2 30편, N1 40편
+            val want = when (lv) { Level.N3, Level.N2 -> 30; Level.N1 -> 40; else -> 25 }
+            assertEquals(want, c.reading.size, "$lv reading")
+            assertEquals(want, c.dialogue.size, "$lv dialogue")
         }
-        assertEquals(125, content.allDialogue.size)
+        assertEquals(150, content.allDialogue.size)
         assertEquals(7640, content.allVocab.size)
         assertEquals(2041, content.allKanji.size)
         assertEquals(651, content.allGrammar.size)
-        assertEquals(125, content.allReading.size)
+        assertEquals(150, content.allReading.size)
     }
 
     @Test fun contentIsWellFormed() {

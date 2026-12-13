@@ -168,6 +168,29 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
             }
         }
 
+        // VOICEVOX 목소리를 받는 중이면 알려 줌
+        val vv = app.voicevox
+        if (app.rinaVoicevox && vv.state == com.nihongoroad.app.Voicevox.State.DOWNLOADING) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("리나 목소리 받는 중… ${(vv.progress * 100).toInt()}%  (다 받으면 모든 소리가 VOICEVOX로 바뀌어요)", fontSize = 12.5.sp, color = p.ink)
+                androidx.compose.material3.LinearProgressIndicator(progress = { vv.progress }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        // 레벨 막대
+        val lvInfo = remember(app.version) { app.levelInfo() }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFEEEDFE)), contentAlignment = Alignment.Center) {
+                Text("Lv" + lvInfo.level, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF534AB7))
+            }
+            Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(p.track)) {
+                Box(Modifier.fillMaxWidth(lvInfo.ratio).height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF7F77DD)))
+            }
+            Text(lvInfo.title, fontSize = 12.sp, color = p.sub)
+        }
+
         // 얼굴과 말풍선
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Image(

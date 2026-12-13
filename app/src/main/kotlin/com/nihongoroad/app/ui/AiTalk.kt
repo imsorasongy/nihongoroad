@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -135,7 +136,11 @@ private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
 private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onStart: (Session) -> Unit) {
     val scope = rememberCoroutineScope()
     val cfg = remember { app.aiConfig }
-    val system = remember { AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName) }
+    val phone = cfg.provider == AiProvider.PHONE
+    val system = remember {
+        if (phone) AiChat.phoneSystemPrompt(app.settings.level, topic, learnerName = app.myName)
+        else AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName)
+    }
     val history = remember { mutableStateListOf(ChatMsg(true, AiChat.START)) }
     val lines = remember { mutableStateListOf<Line>() }
     // 자막을 끈 채로 지금 말을 엿본 단계(1 일본어, 2 한국어까지). 말이 바뀌면 다시 0
@@ -150,6 +155,10 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
 
     fun speak(text: String, slow: Boolean = false) {
         val r = app.tts.rate
+        if (app.rinaVoicevox && app.voicevox.state == com.nihongoroad.app.Voicevox.State.READY) {
+            app.voicevox.speak(text, if (slow) r * 0.7f else r)
+            return
+        }
         if (slow) app.tts.rate = r * 0.7f
         app.tts.speak(text)
         app.tts.rate = r
@@ -161,8 +170,8 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         scope.launch {
             try {
                 val h = history.toList()
-                val raw = withContext(Dispatchers.IO) { AiChat.send(cfg, system, h) }
-                val turn = AiChat.parseTurn(raw)
+                val raw = if (phone) com.nihongoroad.app.PhoneAi.send(system, h) else withContext(Dispatchers.IO) { AiChat.send(cfg, system, h) }
+                val turn = if (phone) AiChat.parsePhone(raw) else AiChat.parseTurn(raw)
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
                 if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = turn.heard.ifBlank { last.text }, fix = turn.fix, good = turn.good)
@@ -189,6 +198,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         app.tts.stop()
         history += ChatMsg(true, AiChat.userMessage(listOf(s) + candidates))
         lines += Line.Me(s)
+        app.log(AppState.LOG_AI)
         draft = ""
         request()
     }
@@ -456,12 +466,18 @@ fun AiSettingsCard(app: AppState) {
             app.updateAi(app.aiFor(provider))
         })
         val help = when (provider) {
+            AiProvider.PHONE -> "폰 안에 들어 있는 구글 AI(Gemini Nano)로 대화해요. 키도 인터넷도 필요 없고 대화가 폰 밖으로 나가지 않아요. 갤럭시 S25, 픽셀 9 이상 같은 최신 폰에서만 돼요. 작은 AI라서 틀린 곳 고쳐 주기와 힌트는 없고, 일본어 실력은 아직 시험 중이에요."
             AiProvider.GEMINI -> "Google AI Studio에서 'Get API key'로 키를 만들어요. 결제 정보 없이 무료로 쓸 수 있지만 하루에 보낼 수 있는 횟수가 정해져 있어요(대화 한 번에 약 10번). 무료 등급은 대화 내용이 구글 서비스 개선에 쓰일 수 있어요."
             AiProvider.CLAUDE -> "Claude Console에서 키를 만들고 크레딧을 충전해요. Claude 요금제(Pro·Max)와는 따로예요. Haiku 기준 대화 한 번에 1원 안팎이에요."
             AiProvider.CUSTOM -> "OpenAI 형식(chat/completions)을 쓰는 서비스면 돼요. 예: OpenRouter(무료 모델은 이름 끝이 :free)."
         }
         Text(help, fontSize = 12.5.sp, color = pal.sub, lineHeight = 17.sp)
+        if (provider == AiProvider.PHONE) {
+            PhoneAiPanel()
+            return@SurfaceCard
+        }
         when (provider) {
+            AiProvider.PHONE -> {}
             AiProvider.GEMINI -> PillButton("키 만들러 가기 (aistudio.google.com)", Rina) { open("https://aistudio.google.com/apikey") }
             AiProvider.CLAUDE -> PillButton("키 만들러 가기 (console.anthropic.com)", Rina) { open("https://console.anthropic.com/settings/keys") }
             AiProvider.CUSTOM -> {
@@ -517,5 +533,141 @@ fun AiSettingsCard(app: AppState) {
             }
         }
         Text("키는 이 폰에만 저장되고 백업되지 않아요. 대화 내용은 고른 AI 회사로 보내져요.", fontSize = 12.sp, color = pal.sub)
+    }
+}
+
+/** 폰 AI: 이 폰에서 되는지, 모델 받기, 시험해 보기. */
+@Composable
+private fun PhoneAiPanel() {
+    val pal = palette()
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf(com.nihongoroad.app.PhoneAi.State.CHECKING) }
+    var name by remember { mutableStateOf("") }
+    var got by remember { mutableStateOf(0L) }
+    var msg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        state = com.nihongoroad.app.PhoneAi.state()
+        if (state == com.nihongoroad.app.PhoneAi.State.READY) name = com.nihongoroad.app.PhoneAi.modelName()
+    }
+    fun download() {
+        state = com.nihongoroad.app.PhoneAi.State.DOWNLOADING
+        scope.launch {
+            try {
+                com.nihongoroad.app.PhoneAi.download().collect { s ->
+                    when (s) {
+                        is com.google.mlkit.genai.common.DownloadStatus.DownloadProgress -> got = s.totalBytesDownloaded
+                        is com.google.mlkit.genai.common.DownloadStatus.DownloadFailed -> msg = false to "받지 못했어요: ${s.e.message ?: ""}"
+                        else -> {}
+                    }
+                }
+            } catch (e: Throwable) {
+                msg = false to "받지 못했어요: ${e.message ?: ""}"
+            }
+            state = com.nihongoroad.app.PhoneAi.state()
+            if (state == com.nihongoroad.app.PhoneAi.State.READY) name = com.nihongoroad.app.PhoneAi.modelName()
+        }
+    }
+    when (state) {
+        com.nihongoroad.app.PhoneAi.State.CHECKING -> Text("이 폰에서 되는지 확인하는 중…", fontSize = 13.sp, color = pal.ink)
+        com.nihongoroad.app.PhoneAi.State.UNAVAILABLE -> {
+            val ctx = LocalContext.current
+            val core = remember { com.nihongoroad.app.PhoneAi.aicoreVersion(ctx) }
+            Text("지금은 폰 AI를 쓸 수 없어요.", fontSize = 13.sp, color = Brand.Wrong)
+            Text(
+                if (core == null) "구글 AICore 앱이 없어요. 폰 AI는 이 앱이 관리해요. Play 스토어에서 'AICore'를 설치하거나 업데이트해 주세요."
+                else "AICore 앱은 있어요(버전 $core). 막 설치·업데이트했다면 AI 설정을 받는 데 시간이 걸릴 수 있어요. 와이파이에 연결하고 충전기를 꽂은 채 잠시 뒤 다시 확인해 주세요.",
+                fontSize = 12.5.sp, color = pal.ink, lineHeight = 17.sp,
+            )
+            Text("폰: ${android.os.Build.MODEL} · 안드로이드 ${android.os.Build.VERSION.RELEASE} · ${com.nihongoroad.app.PhoneAi.lastCheck}", fontSize = 11.5.sp, color = pal.sub)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("AICore 업데이트", Rina) {
+                    val uri = Uri.parse("market://details?id=${com.nihongoroad.app.PhoneAi.AICORE}")
+                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    catch (_: ActivityNotFoundException) {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${com.nihongoroad.app.PhoneAi.AICORE}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                PillButton("다시 확인", Rina) {
+                    state = com.nihongoroad.app.PhoneAi.State.CHECKING
+                    scope.launch {
+                        state = com.nihongoroad.app.PhoneAi.state()
+                        if (state == com.nihongoroad.app.PhoneAi.State.READY) name = com.nihongoroad.app.PhoneAi.modelName()
+                    }
+                }
+            }
+        }
+        com.nihongoroad.app.PhoneAi.State.DOWNLOADABLE -> {
+            Text("이 폰에서 쓸 수 있어요. 처음 한 번 구글 AI 모델을 받아야 해요(앱 크기는 늘지 않아요).", fontSize = 13.sp, color = pal.ink)
+            PillButton("폰 AI 받기", Rina) { download() }
+        }
+        com.nihongoroad.app.PhoneAi.State.DOWNLOADING -> Text(
+            if (got > 0) "받는 중… ${got / 1_000_000}MB" else "받는 중… (와이파이에서 몇 분 걸릴 수 있어요)", fontSize = 13.sp, color = pal.ink,
+        )
+        com.nihongoroad.app.PhoneAi.State.READY -> {
+            Text("✓ 이 폰에서 바로 쓸 수 있어요" + if (name.isNotBlank()) " ($name)" else "", fontSize = 13.sp, color = Brand.Right)
+            PillButton(if (busy) "리나가 생각하는 중…" else "시험해 보기", Rina) {
+                if (busy) return@PillButton
+                busy = true; msg = null
+                scope.launch {
+                    try {
+                        val t0 = System.currentTimeMillis()
+                        val sys = AiChat.phoneSystemPrompt(com.nihongoroad.core.Level.N4, AiChat.topics[1])
+                        val r = AiChat.parsePhone(com.nihongoroad.app.PhoneAi.send(sys, listOf(ChatMsg(true, AiChat.START))))
+                        val sec = (System.currentTimeMillis() - t0) / 100 / 10f
+                        msg = true to "${r.ja}\n${r.ko}\n(${sec}초 걸림)"
+                    } catch (e: Throwable) {
+                        msg = false to (e.message ?: "대답을 받지 못했어요.")
+                    } finally { busy = false }
+                }
+            }
+        }
+    }
+    msg?.let { (ok, m) -> Text(m, color = if (ok) pal.ink else Brand.Wrong, fontSize = 13.sp) }
+}
+
+/** 앱의 모든 일본어 소리를 VOICEVOX로 폰 안에서 만들어 읽음. 리나와 학습은 九州そら, 대화 인물은 다른 목소리. */
+@Composable
+fun RinaVoiceCard(app: AppState) {
+    val pal = palette()
+    val vv = app.voicevox
+    SurfaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("VOICEVOX 목소리", fontWeight = FontWeight.Bold, color = pal.ink)
+                Text("단어·예문·독해·대화·AI 대화를 모두 VOICEVOX로 읽어요. 리나와 학습 음성은 九州そら, 대화 속 여자는 四国めたん·春日部つむぎ, 남자는 玄野武宏·剣崎雌雄예요.", fontSize = 12.5.sp, color = pal.sub)
+            }
+            androidx.compose.material3.Switch(checked = app.rinaVoicevox, onCheckedChange = { app.updateRinaVoicevox(it) })
+        }
+        if (app.rinaVoicevox) {
+            when (vv.state) {
+                com.nihongoroad.app.Voicevox.State.NONE ->
+                    PillButton("목소리 받기 (약 200MB)", Rina) { vv.prepare() }
+                com.nihongoroad.app.Voicevox.State.DOWNLOADING -> {
+                    Text("목소리 받는 중… ${(vv.progress * 100).toInt()}%", fontSize = 13.sp, color = pal.ink)
+                    androidx.compose.material3.LinearProgressIndicator(progress = { vv.progress }, modifier = Modifier.fillMaxWidth(), color = Rina)
+                }
+                com.nihongoroad.app.Voicevox.State.LOADING -> Text("목소리를 불러오는 중…", fontSize = 13.sp, color = pal.ink)
+                com.nihongoroad.app.Voicevox.State.READY -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PillButton("▶ 리나", Rina) { vv.speak("こんにちは、リナです。今日もいっしょに日本語を話しましょう！", app.tts.rate) }
+                        PillButton("▶ 대화", Brand.Dialogue) {
+                            vv.speakLines(listOf(
+                                "すみません、駅はどこですか。" to com.nihongoroad.app.VoiceSpec(male = true),
+                                "まっすぐ行って、二つ目の角を右です。" to com.nihongoroad.app.VoiceSpec(male = false),
+                            ), 0, app.tts.rate, lines = false)
+                        }
+                        if (vv.lastMs > 0) Text("첫 문장 만드는 데 ${"%.1f".format(vv.lastMs / 1000f)}초", fontSize = 12.sp, color = pal.sub)
+                    }
+                    Text("처음 읽는 문장은 만드는 데 잠깐 걸리고, 한 번 읽은 문장은 저장해 둬서 바로 나와요. 느리면 스위치를 끄면 폰 음성으로 돌아가요.", fontSize = 12.sp, color = pal.sub)
+                    androidx.compose.material3.TextButton(onClick = { vv.delete(); app.updateRinaVoicevox(false) }) { Text("받은 목소리 지우기", color = pal.sub) }
+                }
+                com.nihongoroad.app.Voicevox.State.FAILED -> {
+                    Text("이 폰에서 목소리를 만들지 못했어요: ${vv.error.orEmpty()}", fontSize = 13.sp, color = Brand.Wrong)
+                    PillButton("다시 시도", Rina) { vv.prepare() }
+                }
+            }
+        }
+        Text(com.nihongoroad.app.Voicevox.CREDIT, fontSize = 11.5.sp, color = pal.sub)
     }
 }

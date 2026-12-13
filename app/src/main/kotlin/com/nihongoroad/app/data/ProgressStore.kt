@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.nihongoroad.core.Card
 
 /** 진도 저장소(기기 안의 SQLite). 인터넷을 쓰지 않음. */
-class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 1) {
+class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -17,9 +17,72 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         db.execSQL("CREATE TABLE daylog(day INTEGER, kind TEXT, n INTEGER, PRIMARY KEY(day, kind))")
         db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
         db.execSQL("CREATE TABLE done(key TEXT PRIMARY KEY, at INTEGER)")
+        createV2(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    /** 2판: 단어장 별표, 내 단어, 모의고사 기록. */
+    private fun createV2(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS star(key TEXT PRIMARY KEY, at INTEGER)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS myword(id TEXT PRIMARY KEY, w TEXT, r TEXT, ko TEXT, ex TEXT, at INTEGER)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS mock(at INTEGER, level TEXT, score INTEGER, pass INTEGER)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createV2(db)
+    }
+
+    /** 종류별 전체 합계(레벨·배지 계산용). */
+    fun totals(): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        readableDatabase.rawQuery("SELECT kind, SUM(n) FROM daylog GROUP BY kind", null).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getInt(1) }
+        return out
+    }
+
+    fun stars(): MutableMap<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        readableDatabase.rawQuery("SELECT key, at FROM star ORDER BY at DESC", null).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getLong(1) }
+        return out
+    }
+
+    fun setStar(key: String, on: Boolean, at: Long) {
+        if (on) writableDatabase.insertWithOnConflict("star", null, ContentValues().apply { put("key", key); put("at", at) }, SQLiteDatabase.CONFLICT_REPLACE)
+        else writableDatabase.delete("star", "key = ?", arrayOf(key))
+    }
+
+    fun myWords(): List<com.nihongoroad.core.Vocab> {
+        val out = ArrayList<com.nihongoroad.core.Vocab>()
+        readableDatabase.rawQuery("SELECT id, w, r, ko, ex FROM myword ORDER BY at DESC", null).use { c ->
+            while (c.moveToNext()) out += com.nihongoroad.core.Vocab(c.getString(0), c.getString(1), c.getString(2), c.getString(3), "", c.getString(4) ?: "")
+        }
+        return out
+    }
+
+    fun addMyWord(v: com.nihongoroad.core.Vocab, at: Long) {
+        writableDatabase.insertWithOnConflict("myword", null, ContentValues().apply {
+            put("id", v.id); put("w", v.w); put("r", v.r); put("ko", v.ko); put("ex", v.ex); put("at", at)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteMyWord(id: String) {
+        writableDatabase.delete("myword", "id = ?", arrayOf(id))
+        writableDatabase.delete("cards", "key = ?", arrayOf(id))
+        writableDatabase.delete("star", "key = ?", arrayOf(id))
+    }
+
+    /** 모의고사 기록: (날짜, 점수, 합격). 최근 것부터. */
+    fun mocks(level: String): List<Triple<Long, Int, Boolean>> {
+        val out = ArrayList<Triple<Long, Int, Boolean>>()
+        readableDatabase.rawQuery("SELECT at, score, pass FROM mock WHERE level = ? ORDER BY at DESC LIMIT 5", arrayOf(level)).use { c ->
+            while (c.moveToNext()) out += Triple(c.getLong(0), c.getInt(1), c.getInt(2) == 1)
+        }
+        return out
+    }
+
+    fun addMock(at: Long, level: String, score: Int, pass: Boolean) {
+        writableDatabase.insert("mock", null, ContentValues().apply { put("at", at); put("level", level); put("score", score); put("pass", if (pass) 1 else 0) })
+    }
+
+    fun mockPassedCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM mock WHERE pass = 1", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     fun loadCards(): MutableMap<String, Card> {
         val out = HashMap<String, Card>()
@@ -101,6 +164,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
             delete("cards", null, null)
             delete("daylog", null, null)
             delete("done", null, null)
+            delete("mock", null, null)
         }
     }
 }

@@ -103,7 +103,13 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
             TonalButton("음성 데이터 설치", { openTtsInstall() }, Modifier.fillMaxWidth())
         }
 
+        SurfaceCard {
+            Text("문제 푸는 방식", fontWeight = FontWeight.Bold, color = p.ink)
+            SegmentRow(listOf("객관식", "입력식"), if (app.typing) 1 else 0, { app.updateTyping(it == 1) })
+            Text("입력식은 읽기를 로마자로 쳐도 가나로 바뀌어요.", fontSize = 12.sp, color = p.sub)
+        }
         AiSettingsCard(app)
+        RinaVoiceCard(app)
 
         if (app.tts.voices.isNotEmpty()) SurfaceCard {
             Text("목소리", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
@@ -124,7 +130,7 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
                             color = if (on) Color.White else Brand.Navy,
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                                 .background(if (on) Brand.Navy else Brand.Navy.copy(alpha = 0.10f))
-                                .clickable { chosen = name; app.updateVoice(name); app.tts.speak(sample) }
+                                .clickable { chosen = name; app.updateVoice(name); app.tts.preview(name, sample) }
                                 .padding(vertical = 10.dp),
                         )
                     }
@@ -163,6 +169,7 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
                 fontSize = 12.sp, color = p.sub,
             )
             Text("인터넷 없이 동작하고, 학습 기록은 이 폰 안에만 저장돼요.", fontSize = 12.sp, color = p.sub)
+            Text("목소리: VOICEVOX:九州そら(성리나·학습), VOICEVOX:四国めたん, VOICEVOX:春日部つむぎ, VOICEVOX:玄野武宏, VOICEVOX:剣崎雌雄", fontSize = 12.sp, color = p.sub)
             val ver = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" }
             Text("앱 버전 $ver", fontSize = 12.sp, color = p.sub)
         }

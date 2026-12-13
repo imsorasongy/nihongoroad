@@ -142,8 +142,14 @@ class Content(val levels: Map<Level, LevelContent>) {
     /** 이 한자가 들어간 단어(쉬운 레벨부터). */
     fun vocabWith(c: Char): List<Vocab> = vocabByChar[c].orEmpty()
 
-    fun levelOf(key: String): Level? = levelOfKey[key]
-    fun vocab(id: String) = vocabById[id]
+    // 내가 추가한 단어(u:…). 학습 레벨에 속한 것으로 침.
+    private var userVocab: Map<String, Vocab> = emptyMap()
+    private var userLevel: Level = Level.N5
+    fun setUserVocab(list: List<Vocab>, level: Level) { userVocab = list.associateBy { it.id }; userLevel = level }
+    val myVocab: Collection<Vocab> get() = userVocab.values
+
+    fun levelOf(key: String): Level? = levelOfKey[key] ?: if (key in userVocab) userLevel else null
+    fun vocab(id: String) = vocabById[id] ?: userVocab[id]
     fun kanji(id: String) = kanjiById[id]
     fun grammar(id: String) = grammarById[id]
     fun reading(id: String) = readingById[id]
@@ -156,7 +162,7 @@ object Keys {
     fun reading(id: String) = "r:$id"
     fun dialogue(id: String) = "d:$id"
     fun kind(key: String): ItemKind = when (key.substringBefore(':')) {
-        "v" -> ItemKind.VOCAB
+        "v", "u" -> ItemKind.VOCAB
         "k" -> ItemKind.KANJI
         "g" -> ItemKind.GRAMMAR
         "d" -> ItemKind.DIALOGUE

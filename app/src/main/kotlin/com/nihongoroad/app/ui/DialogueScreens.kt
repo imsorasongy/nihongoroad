@@ -113,7 +113,8 @@ fun DialogueBubble(
                 if (hidden) {
                     Text(if (active) "🔊 ・・・" else "・・・", fontSize = 16.sp, color = p.sub)
                 } else {
-                    Text(jp, fontSize = 17.sp, lineHeight = 25.sp, color = p.ink)
+                    val app0 = LocalAppState.current
+                    if (app0 != null) TappableText(app0, jp, fontSize = 17.sp, lineHeight = 25.sp) else Text(jp, fontSize = 17.sp, lineHeight = 25.sp, color = p.ink)
                     if (!kana.isNullOrBlank()) Text(kana, fontSize = 12.5.sp, lineHeight = 17.sp, color = p.sub)
                     if (!ko.isNullOrBlank()) Text(ko, fontSize = 13.sp, lineHeight = 18.sp, color = p.sub)
                 }
@@ -196,6 +197,7 @@ private fun SituationCard(d: Dialogue) {
 /** 라이브러리에서 연 대화: 상황, 전체 듣기, 대본. */
 @Composable
 fun DialogueDetail(app: AppState, d: Dialogue) {
+    Prefetch(app, d.id) { d.voiced() }
     var showKo by remember(d.id) { mutableStateOf(true) }
     SituationCard(d)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,6 +216,7 @@ fun DialogueDetail(app: AppState, d: Dialogue) {
 fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
     val content = app.content ?: return
     val d = content.dialogue(id) ?: return
+    Prefetch(app, d.id) { d.voiced() }
     val context = LocalContext.current
     // 0: 듣기, 1..qs: 문제, qs+1: 대본, qs+2: 역할 말하기, qs+3: 끝
     var step by remember { mutableIntStateOf(0) }
@@ -252,7 +255,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                     }
                     PillButton(if (showScript) "대본 가리기" else "대본 보기", Brand.Navy) { showScript = !showScript }
                 }
-                if (!app.tts.ready) Text("일본어 음성을 쓸 수 없어요. 설정에서 '음성 데이터 설치'를 눌러 주세요.", color = Brand.Wrong, fontSize = 13.sp)
+                if (!app.tts.canSpeak) Text("일본어 음성을 쓸 수 없어요. 설정에서 '음성 데이터 설치'를 눌러 주세요.", color = Brand.Wrong, fontSize = 13.sp)
                 DialogueScript(app, d, d.me, showKana = false, showKo = false, hidden = !showScript)
                 PinnedBottom { PrimaryButton(if (qn > 0) "문제 풀기" else "대본 보기", { app.tts.stop(); step = 1 }, Modifier.fillMaxWidth(), color = Brand.Dialogue) }
             }
@@ -306,10 +309,10 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                         // 상대 차례: 읽어 주고 끝나면 다음 줄로
                         DialogueBubble(d.sp[line.s].ko, line.jp, null, line.ko, line.s, mine = false, active = true, face = faces[line.s])
                         LaunchedEffect(li, role) {
-                            if (app.tts.ready) {
+                            if (app.tts.canSpeak) {
                                 app.tts.speak(line.jp, voice = voiceOf(d, line.s))
                                 withTimeoutOrNull(3000) { snapshotFlow { app.tts.speaking }.first { it } }
-                                withTimeoutOrNull(30000) { snapshotFlow { app.tts.speaking }.first { !it } }
+                                withTimeoutOrNull(60000) { snapshotFlow { app.tts.speaking }.first { !it } }
                                 delay(350)
                             } else {
                                 delay(2500)

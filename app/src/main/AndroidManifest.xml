@@ -9,6 +9,8 @@
 
     <!-- 안드로이드 11 이상에서 음성 인식 앱과 TTS 엔진을 찾기 위해 필요 -->
     <queries>
+        <!-- 폰 AI(Gemini Nano)를 관리하는 구글 AICore 앱이 있는지 보려고 -->
+        <package android:name="com.google.android.aicore" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>

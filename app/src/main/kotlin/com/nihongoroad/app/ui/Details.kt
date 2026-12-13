@@ -49,6 +49,7 @@ val posLabel = mapOf(
 /** 단어 뒷면/상세. */
 @Composable
 fun VocabBack(app: AppState, v: Vocab) {
+    Prefetch(app, v.id) { speakTextsOf(v).map { it to null } }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ReadingLine(v.r)
         Text(v.ko, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -107,7 +108,7 @@ private fun WeakCard(app: AppState, key: String, chars: List<Char>, exclude: Str
                     Text(w.w, fontSize = 17.sp)
                     Text(w.r, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.ko, modifier = Modifier.weight(1f), maxLines = 1)
-                    PillButton("▶", Brand.Navy) { app.tts.speak(w.r) }
+                    PillButton("▶", Brand.Navy) { app.tts.speak(com.nihongoroad.app.wordSay(w.w, w.r)) }
                 }
             }
         }
@@ -116,6 +117,7 @@ private fun WeakCard(app: AppState, key: String, chars: List<Char>, exclude: Str
 
 @Composable
 fun KanjiBack(app: AppState, k: Kanji) {
+    Prefetch(app, k.id) { speakTextsOf(k).map { it to null } }
     // 일본어 읽기(음독·훈독)를 먼저 크게, 뜻은 그 아래. 한국 한자음은 참고로 작게.
     InfoCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -147,7 +149,7 @@ fun KanjiBack(app: AppState, k: Kanji) {
                     Text(w.getOrElse(0) { "" }, fontSize = 18.sp)
                     Text(w.getOrElse(1) { "" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.getOrElse(2) { "" }, modifier = Modifier.weight(1f))
-                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(w.getOrElse(1) { "" }) }
+                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(com.nihongoroad.app.wordSay(w.getOrElse(0) { "" }, w.getOrElse(1) { "" })) }
                 }
             }
         }
@@ -165,7 +167,7 @@ fun KanjiBack(app: AppState, k: Kanji) {
                     Text(w.w, fontSize = 18.sp)
                     Text(w.r, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.ko, modifier = Modifier.weight(1f), maxLines = 1)
-                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(w.r) }
+                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(com.nihongoroad.app.wordSay(w.w, w.r)) }
                 }
             }
         }
@@ -175,6 +177,7 @@ fun KanjiBack(app: AppState, k: Kanji) {
 
 @Composable
 fun GrammarLesson(app: AppState, g: Grammar) {
+    Prefetch(app, g.id) { speakTextsOf(g).map { it to null } }
     Text(g.p, fontSize = 26.sp, fontWeight = FontWeight.Bold)
     Text(g.ko, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
     if (g.form.isNotBlank()) InfoCard { Text("접속", fontWeight = FontWeight.Bold); Text(g.form) }
@@ -198,6 +201,8 @@ fun GrammarLesson(app: AppState, g: Grammar) {
 fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish: (() -> Unit)? = null) {
     // 본문을 한 쪽씩 보여 줌. 옆으로 밀거나 아래 버튼으로 넘김.
     val pages = remember(r.id) { ReadingPages.split(r.jp) }
+    // 지금 쪽부터, 그다음 쪽들을 미리 만들어 둠
+    Prefetch(app, r.id) { pages.map { it.joinToString("") to null } }
     var page by remember(r.id) { mutableIntStateOf(0) }
     var showKo by remember(r.id) { mutableStateOf(false) }
     var showGloss by remember(r.id) { mutableStateOf(false) }
@@ -232,7 +237,7 @@ fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish
             (slideInHorizontally { it * dir / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it * dir / 3 } + fadeOut())
         }, label = "page") { i ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                pages[i].forEach { Text(it, fontSize = 18.sp, lineHeight = 30.sp, color = p.ink) }
+                pages[i].forEach { TappableText(app, it, r.gl) }
             }
         }
     }

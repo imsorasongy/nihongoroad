@@ -14,6 +14,13 @@ import java.util.concurrent.ConcurrentHashMap
 /** 대화에서 한 사람의 목소리. male: 남자, alt: 같은 성별 두 사람 중 두 번째. */
 data class VoiceSpec(val male: Boolean, val alt: Boolean = false)
 
+/** 단어를 읽게 할 때: 한자와 읽기를 같이 넘겨 VOICEVOX가 악센트를 맞추게 함("漢字|よみ"). 폰 TTS는 읽기만 읽음. */
+fun wordSay(w: String, r: String): String = when {
+    r.isBlank() -> w
+    w.isBlank() || w == r -> r
+    else -> "$w|$r"
+}
+
 /** 기기에 있는 일본어 TTS로 읽어 줌. 일본어 음성이 없으면 ready = false. */
 class Tts(context: Context, private val savedVoice: String? = null) {
     @Volatile var ready: Boolean = false
@@ -133,7 +140,11 @@ class Tts(context: Context, private val savedVoice: String? = null) {
     /** 고른 목소리로 한 문장 들려줌(설정 화면 미리 듣기). */
     fun preview(name: String?, text: String) {
         voiceName = name
+        // 폰 목소리를 고르는 미리 듣기라서 VOICEVOX를 켜 놨어도 폰 TTS로 읽음
+        val keep = useExternal
+        useExternal = false
         speak(text)
+        useExternal = keep
     }
 
     /**
@@ -142,6 +153,7 @@ class Tts(context: Context, private val savedVoice: String? = null) {
      * first: 이 번호의 줄부터 읽음.
      */
     fun speakLines(lines: List<Pair<String, VoiceSpec?>>, first: Int = 0) {
+        if (useExternal && external?.speakLines(lines, first, rate) == true) return
         if (!ready || lines.isEmpty()) return
         texts.clear()
         tts.setSpeechRate(rate)
@@ -168,8 +180,11 @@ class Tts(context: Context, private val savedVoice: String? = null) {
         useVoice(null)
     }
 
-    fun speak(text: String, flush: Boolean = true, voice: VoiceSpec? = null) {
-        if (!ready || text.isBlank()) return
+    fun speak(say: String, flush: Boolean = true, voice: VoiceSpec? = null) {
+        if (say.isBlank()) return
+        if (useExternal && external?.speak(say, rate, voice) == true) return
+        if (!ready) return
+        val text = Voicevox.shown(say)
         lineStamp = ""
         lineIndex = -1
         if (flush) texts.clear()
@@ -189,7 +204,38 @@ class Tts(context: Context, private val savedVoice: String? = null) {
         if (voice != null) useVoice(null)
     }
 
-    fun stop() { if (ready) tts.stop(); speaking = false; lineIndex = -1 }
+    /** VOICEVOX로 읽을 때 멈추기 위해 연결해 둠. */
+    var external: Voicevox? = null
+    /** VOICEVOX를 쓸지(설정). 준비가 다 됐을 때만 실제로 씀. */
+    @Volatile var useExternal: Boolean = false
+    /** 소리를 낼 수 있는지(폰 TTS 또는 VOICEVOX). */
+    val canSpeak: Boolean get() = ready || (useExternal && external?.state == Voicevox.State.READY)
+
+    /** 곧 읽을 글들을 VOICEVOX로 미리 만들어 둠(누르면 바로 나오게). VOICEVOX를 안 쓰면 아무것도 안 함. */
+    fun prefetch(items: List<Pair<String, VoiceSpec?>>) { if (useExternal) external?.prefetch(items) }
+    fun prefetchTexts(texts: List<String>) = prefetch(texts.filter { it.isNotBlank() }.map { it to null })
+
+    fun stop() { external?.stop(); if (ready) tts.stop(); speaking = false; lineIndex = -1 }
+
+    /** 폰 TTS가 아닌 소리(VOICEVOX)로 읽기 시작할 때. 입 모양에 씀. */
+    fun externalStart(text: String, line: Int = -1) {
+        lineIndex = line
+        mouthText = text
+        mouthChar = 0
+        utterance++
+        speaking = true
+    }
+
+    /** 소리를 만들기 시작할 때: 아직 입은 다문 채로 '읽는 중'. */
+    fun externalBegin() {
+        mouthText = ""
+        mouthChar = 0
+        speaking = true
+    }
+
+    fun externalChar(c: Int) { mouthChar = c }
+
+    fun externalEnd() { speaking = false; lineIndex = -1 }
 
     fun shutdown() { tts.shutdown() }
 }

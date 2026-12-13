@@ -12,8 +12,8 @@ android {
         applicationId = "com.nihongoroad.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.20"
+        versionCode = 27
+        versionName = "1.27"
     }
 
     buildTypes {
@@ -36,6 +36,11 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // VOICEVOX CORE(성리나 목소리를 폰 안에서 만듦). aar와 ONNX Runtime(.so)은 공식 배포본
+    implementation(files("libs/voicevoxcore-android-0.17.1.aar"))
+    implementation("com.google.code.gson:gson:2.10.1")
+    // 폰 안의 구글 AI(Gemini Nano)로 리나 대화
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

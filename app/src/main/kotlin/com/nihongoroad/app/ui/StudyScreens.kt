@@ -65,6 +65,7 @@ sealed interface Session {
     data class DialogueS(val id: String) : Session
     data object MiniTest : Session
     data object AiTalk : Session
+    data class MockS(val level: com.nihongoroad.core.Level) : Session
 }
 
 @Composable
@@ -82,7 +83,7 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         is Session.Speaking -> "speak"
         is Session.ReadingS -> "read"
         is Session.DialogueS -> "dialogue"
-        Session.MiniTest, Session.AiTalk -> null
+        Session.MiniTest, Session.AiTalk, is Session.MockS -> null
     }
     DisposableEffect(session) {
         if (paceKind != null) app.beginPace(paceKind)
@@ -100,6 +101,7 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         is Session.DialogueS -> DialogueSession(app, session.id, onClose)
         Session.MiniTest -> MiniTestSession(app, onClose)
         Session.AiTalk -> AiTalkSession(app, onClose) { chained = it }
+        is Session.MockS -> MockSession(app, session.level, onClose) { chained = it }
     }
 }
 
@@ -108,6 +110,7 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
 fun MiniTestSession(app: AppState, onClose: () -> Unit) {
     val content = app.content ?: return
     val qs = remember { Sessions.miniTest(content, app.progress(), app.today(), 10, Random(System.nanoTime())) }
+    Prefetch(app, qs) { qs.mapNotNull { it.audio }.map { it to null } }
     var i by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     var wrong by remember { mutableStateOf(listOf<Question>()) }
@@ -159,6 +162,10 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
         }
     }
     var queue by remember(s) { mutableStateOf(valid) }
+    // 오늘 볼 카드들의 듣기 글을 미리 만들어 둠
+    Prefetch(app, s) {
+        valid.flatMap { k -> speakTextsOf(content.vocab(k) ?: content.kanji(k) ?: content.grammar(k.removePrefix("g:"))) }.map { it to null }
+    }
     var graded by remember(s) { mutableStateOf(setOf<String>()) }
     var finished by remember(s) { mutableIntStateOf(0) }
     var revealed by remember(s) { mutableStateOf(false) }
@@ -236,7 +243,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     val v = content.vocab(key)!!
                     BigText(v.w)
                     if (isNew || revealed) {
-                        LaunchedEffect(key, round) { app.tts.speak(v.r) }
+                        LaunchedEffect(key, round) { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
                         VocabBack(app, v)
                         PinnedBottom { GradeButtons(app, key, isNew, ::next) }
                     } else {
@@ -305,6 +312,7 @@ private fun GradeButtons(app: AppState, key: String, isNew: Boolean, onGrade: (G
 fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
     val content = app.content ?: return
     val items = remember(ids) { ids.mapNotNull { content.grammar(it) } }
+    Prefetch(app, ids) { items.flatMap { speakTextsOf(it) }.map { it to null } }
     val rnd = remember { Random(System.nanoTime()) }
     var gi by remember { mutableIntStateOf(0) }
     var step by remember { mutableIntStateOf(0) } // 0 = 설명, 1.. = 연습 문제
@@ -347,6 +355,7 @@ fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
 fun ListeningSession(app: AppState, n: Int, onClose: () -> Unit) {
     val content = app.content ?: return
     val qs = remember { Sessions.listening(content, app.settings, app.progress(), n, Random(System.nanoTime())) }
+    Prefetch(app, qs) { qs.mapNotNull { it.audio }.map { it to null } }
     var i by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     SessionScaffold(
@@ -371,6 +380,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
     val content = app.content ?: return
     val context = LocalContext.current
     val items = remember { Sessions.speaking(content, app.settings, app.progress(), n, Random(System.nanoTime())) }
+    Prefetch(app, items) { items.map { it.jp to null } }
     var i by remember { mutableIntStateOf(0) }
     var heard by remember { mutableStateOf<List<String>?>(null) }
     var noRecognizer by remember { mutableStateOf(false) }

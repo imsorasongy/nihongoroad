@@ -1,6 +1,15 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.res.painterResource
+import com.nihongoroad.core.Badges
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +46,7 @@ import com.nihongoroad.core.Stats
 import java.time.LocalDate
 
 @Composable
-fun StatsScreen(app: AppState, pad: PaddingValues) {
+fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}) {
     val content = app.content ?: return
     val v = app.version
     val p = palette()
@@ -59,6 +68,7 @@ fun StatsScreen(app: AppState, pad: PaddingValues) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("통계", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+        LevelAndBadges(app) { onOpen(Detail.AllBadges) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("연속", "$streak", "일", Brand.Vermilion, Modifier.weight(1f))
             Tile("오늘", "${mins.last()}", "분", p.ink, Modifier.weight(1f))
@@ -171,5 +181,84 @@ private fun Tile(label: String, value: String, unit: String, color: Color, modif
             },
             modifier = Modifier.padding(top = 4.dp),
         )
+    }
+}
+
+/** 레벨 카드와 최근 배지. */
+@Composable
+private fun LevelAndBadges(app: AppState, onAll: () -> Unit) {
+    val p = palette()
+    val v = app.version
+    val totals = remember(v) { app.totals() }
+    val info = remember(totals) { app.levelInfo(totals) }
+    SurfaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFEEEDFE)), contentAlignment = Alignment.Center) {
+                Text("Lv${info.level}", fontWeight = FontWeight.ExtraBold, color = Color(0xFF534AB7), fontSize = 15.sp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(info.title, fontWeight = FontWeight.Bold, color = p.ink)
+                Box(Modifier.padding(vertical = 5.dp).fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(p.track)) {
+                    Box(Modifier.fillMaxWidth(info.ratio).height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF7F77DD)))
+                }
+                Text("%,d / %,d XP".format(info.into, info.need), fontSize = 11.5.sp, color = p.sub)
+            }
+        }
+    }
+    val earned = remember(v) { Badges.all.mapNotNull { b -> app.badgeDay(b.id)?.let { b to it } }.sortedByDescending { it.second } }
+    SurfaceCard {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onAll), verticalAlignment = Alignment.CenterVertically) {
+            Text("배지 ${earned.size}/${Badges.all.size}", fontWeight = FontWeight.Bold, color = p.ink, modifier = Modifier.weight(1f))
+            Text("모두 보기 ›", fontSize = 13.sp, color = Brand.Navy, fontWeight = FontWeight.SemiBold)
+        }
+        if (earned.isEmpty()) {
+            Text("공부를 마치면 배지를 받을 수 있어요.", fontSize = 13.sp, color = p.sub)
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val shown = earned.take(4)
+                shown.forEach { (b, _) ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(painterResource(badgeRes(b.id)), null, Modifier.size(60.dp))
+                        Text(b.name, fontSize = 11.sp, color = p.sub, textAlign = TextAlign.Center, maxLines = 1)
+                    }
+                }
+                repeat(4 - shown.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Badges.next(totals)?.let { n -> Text("다음 배지: ${n.name} (${n.progress(totals)}/${n.target})", fontSize = 12.5.sp, color = p.sub) }
+    }
+}
+
+/** 배지 16개 전체: 받은 것은 색과 날짜, 못 받은 것은 흐리게 진행 정도. */
+@Composable
+fun BadgesScreen(app: AppState, onClose: () -> Unit) {
+    val p = palette()
+    val totals = remember(app.version) { app.totals() }
+    val gray = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
+    val got = Badges.all.count { app.badgeDay(it.id) != null }
+    SessionScaffold(app, "배지 $got/${Badges.all.size}", null, onClose) {
+        Badges.all.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { b ->
+                    val day = app.badgeDay(b.id)
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(p.card).padding(vertical = 12.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Image(
+                            painterResource(badgeRes(b.id)), null, Modifier.size(72.dp).alpha(if (day != null) 1f else 0.35f),
+                            colorFilter = if (day != null) null else gray,
+                        )
+                        Text(b.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.ink, textAlign = TextAlign.Center, maxLines = 1)
+                        val unit = if (b.id.startsWith("streak")) "일" else ""
+                        Text(
+                            if (day != null) LocalDate.ofEpochDay(day).let { "${it.monthValue}월 ${it.dayOfMonth}일" } else "${b.progress(totals)}/${b.target}$unit",
+                            fontSize = 11.sp, color = p.sub,
+                        )
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
     }
 }
