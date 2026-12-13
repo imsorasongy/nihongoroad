@@ -1,5 +1,8 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +75,11 @@ fun TappableText(
             var i = 0
             for (h in hits) {
                 if (h.start > i) append(text.substring(i, h.start))
-                withLink(LinkAnnotation.Clickable("w${h.start}") { open = h }) { append(text.substring(h.start, h.end)) }
+                withLink(LinkAnnotation.Clickable("w${h.start}") { open = h }) {
+                    // 독해 어휘 목록에 있는 단어는 밑줄로 표시(누르면 뜻이 나온다는 걸 알 수 있게)
+                    if (h.gloss != null) withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(text.substring(h.start, h.end)) }
+                    else append(text.substring(h.start, h.end))
+                }
                 i = h.end
             }
             if (i < text.length) append(text.substring(i))

@@ -1,5 +1,11 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import com.nihongoroad.app.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -92,32 +98,10 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
     val learnedCount = remember(all, v) { all.count { status(app, it.key) in setOf("익힘", "탄탄", "읽음", "연습함") } }
     val studying = remember(all, v) { all.count { status(app, it.key) == "학습 중" } }
 
-    LazyColumn(Modifier.fillMaxSize().background(p.bg).padding(pad), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("라이브러리", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
-                // 내 단어장 줄
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFE0A100).copy(alpha = 0.16f)).clickable { onOpen(Detail.Book) }
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("📒", fontSize = 20.sp)
-                    Text("내 단어장", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB7860B), modifier = Modifier.weight(1f))
-                    Text("›", fontSize = 20.sp, color = Color(0xFFB7860B))
-                }
-                // 단어·한자·문법·독해 탭
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.track).padding(4.dp)) {
-                    listOf("단어", "한자", "문법", "독해", "대화").forEachIndexed { i, t ->
-                        val on = tab == i
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) p.card else Color.Transparent)
-                                .clickable { tab = i }.padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { Text(t, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (on) p.ink else p.sub) }
-                    }
-                }
-                SegmentRow(Level.entries.map { it.label }, level.ordinal, { level = Level.entries[it] })
+    // 위(제목·찾기·레벨·그림 칸)는 고정, 아래 목록만 스크롤
+    Column(Modifier.fillMaxSize().nightBg().padding(pad)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("라이브러리", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     placeholder = { Text("일본어, 읽기, 한국어 뜻으로 찾기") },
@@ -126,12 +110,35 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
                     colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = p.card, focusedContainerColor = p.card, unfocusedBorderColor = p.line),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SegmentRow(Level.entries.map { it.label }, level.ordinal, { level = Level.entries[it] })
+                // 그림 칸: 단어·한자·문법·독해·대화·내 단어장 (그림과 이름만)
+                val tiles = listOf(
+                    "단어" to R.drawable.ic_vocab, "한자" to R.drawable.ic_kanji, "문법" to R.drawable.ic_grammar,
+                    "독해" to R.drawable.ic_read, "대화" to R.drawable.ic_dialogue, "내 단어장" to R.drawable.ic_review,
+                )
+                tiles.chunked(3).forEachIndexed { ri, row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEachIndexed { ci, (name, icon) ->
+                            val i = ri * 3 + ci
+                            val on = i == tab
+                            var m = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(p.card)
+                            if (on) m = m.border(1.5.dp, Brush.linearGradient(listOf(Brand.Lantern, Brand.Sakura)), RoundedCornerShape(16.dp))
+                            Column(
+                                m.clickable { if (i == 5) onOpen(Detail.Book) else tab = i }.padding(top = 7.dp, bottom = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Image(painterResource(icon), null, Modifier.size(42.dp))
+                                Text(name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else p.ink)
+                            }
+                        }
+                    }
+                }
                 Text(
                     if (tab == 3) "${rows.size}편 · 읽음 $learnedCount" else if (tab == 4) "${rows.size}개 · 연습함 $learnedCount" else "${rows.size}개 · 익힘 $learnedCount · 학습 중 $studying",
                     fontSize = 12.sp, color = p.sub, modifier = Modifier.padding(horizontal = 6.dp),
                 )
             }
-        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
         items(rows, key = { it.key }) { r ->
             Row(
                 Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(p.card).clickable {
@@ -157,6 +164,7 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = p.line)
         }
+        }
     }
 }
 
@@ -164,9 +172,9 @@ fun LibraryScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit) {
 private fun StatusTag(s: String) {
     if (s.isEmpty()) return
     val (bg, fg) = when (s) {
-        "탄탄" -> Brand.Navy.copy(alpha = 0.11f) to Brand.Navy
+        "탄탄" -> Color(0xFF8E9BFF).copy(alpha = 0.16f) to Color(0xFF8E9BFF)
         "익힘", "읽음", "연습함" -> Brand.Right.copy(alpha = 0.12f) to Brand.Right
-        else -> Color(0xFF5B6475).copy(alpha = 0.12f) to Color(0xFF5B6475)
+        else -> Brand.Lantern.copy(alpha = 0.14f) to Brand.Lantern
     }
     Text(s, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = fg,
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(bg).padding(horizontal = 8.dp, vertical = 4.dp))

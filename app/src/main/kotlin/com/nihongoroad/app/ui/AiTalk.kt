@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -309,7 +311,8 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
             verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val hints = lastRina?.turn?.hints.orEmpty()
-            if (hints.isNotEmpty() && !loading && !finished) {
+            // 힌트가 없을 때도 자리를 남겨 둠(아래 칸 높이가 바뀌면 위 리나 화면이 커졌다 작아지며 리나가 움직임)
+            Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) { if (hints.isNotEmpty() && !loading && !finished) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("힌트", fontSize = 12.sp, color = pal.sub)
                     hints.take(2).forEach { h ->
@@ -321,14 +324,16 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                         )
                     }
                 }
-            }
+            } }
+            Box(Modifier.fillMaxWidth().heightIn(min = 112.dp), contentAlignment = Alignment.Center) {
             if (typing) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("日本語で書いてみて") }, singleLine = true)
                     PillButton("보내기", Rina) { send(draft) }
                 }
             } else if (!finished) {
-                Box(Modifier.alpha(if (loading) 0.4f else 1f)) { MicButton(mic, Rina, size = 62.dp, idleLabel = if (loading) "리나가 대답하는 중" else "눌러서 대답하기") }
+                Box(Modifier.alpha(if (loading) 0.4f else 1f)) { MicButton(mic, Rina, size = 62.dp, idleLabel = if (loading) "리나가 대답하는 중" else "눌러서 대답하기", showHeard = false) }
+            }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -466,10 +471,10 @@ fun AiSettingsCard(app: AppState) {
             app.updateAi(app.aiFor(provider))
         })
         val help = when (provider) {
-            AiProvider.PHONE -> "폰 안에 들어 있는 구글 AI(Gemini Nano)로 대화해요. 키도 인터넷도 필요 없고 대화가 폰 밖으로 나가지 않아요. 갤럭시 S25, 픽셀 9 이상 같은 최신 폰에서만 돼요. 작은 AI라서 틀린 곳 고쳐 주기와 힌트는 없고, 일본어 실력은 아직 시험 중이에요."
-            AiProvider.GEMINI -> "Google AI Studio에서 'Get API key'로 키를 만들어요. 결제 정보 없이 무료로 쓸 수 있지만 하루에 보낼 수 있는 횟수가 정해져 있어요(대화 한 번에 약 10번). 무료 등급은 대화 내용이 구글 서비스 개선에 쓰일 수 있어요."
-            AiProvider.CLAUDE -> "Claude Console에서 키를 만들고 크레딧을 충전해요. Claude 요금제(Pro·Max)와는 따로예요. Haiku 기준 대화 한 번에 1원 안팎이에요."
-            AiProvider.CUSTOM -> "OpenAI 형식(chat/completions)을 쓰는 서비스면 돼요. 예: OpenRouter(무료 모델은 이름 끝이 :free)."
+            AiProvider.PHONE -> "폰 안의 Gemini Nano. 키·인터넷 필요 없음(최신 폰만, 시험 중)"
+            AiProvider.GEMINI -> "무료 키, 하루 횟수 제한 있음"
+            AiProvider.CLAUDE -> "유료 키(대화 한 번 1원 안팎)"
+            AiProvider.CUSTOM -> "OpenAI 형식 주소(예: OpenRouter)"
         }
         Text(help, fontSize = 12.5.sp, color = pal.sub, lineHeight = 17.sp)
         if (provider == AiProvider.PHONE) {
@@ -633,10 +638,7 @@ fun RinaVoiceCard(app: AppState) {
     val vv = app.voicevox
     SurfaceCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("VOICEVOX 목소리", fontWeight = FontWeight.Bold, color = pal.ink)
-                Text("단어·예문·독해·대화·AI 대화를 모두 VOICEVOX로 읽어요. 리나와 학습 음성은 九州そら, 대화 속 여자는 四国めたん·春日部つむぎ, 남자는 玄野武宏·剣崎雌雄예요.", fontSize = 12.5.sp, color = pal.sub)
-            }
+            Text("VOICEVOX 목소리", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.weight(1f))
             androidx.compose.material3.Switch(checked = app.rinaVoicevox, onCheckedChange = { app.updateRinaVoicevox(it) })
         }
         if (app.rinaVoicevox) {
@@ -657,9 +659,7 @@ fun RinaVoiceCard(app: AppState) {
                                 "まっすぐ行って、二つ目の角を右です。" to com.nihongoroad.app.VoiceSpec(male = false),
                             ), 0, app.tts.rate, lines = false)
                         }
-                        if (vv.lastMs > 0) Text("첫 문장 만드는 데 ${"%.1f".format(vv.lastMs / 1000f)}초", fontSize = 12.sp, color = pal.sub)
                     }
-                    Text("처음 읽는 문장은 만드는 데 잠깐 걸리고, 한 번 읽은 문장은 저장해 둬서 바로 나와요. 느리면 스위치를 끄면 폰 음성으로 돌아가요.", fontSize = 12.sp, color = pal.sub)
                     androidx.compose.material3.TextButton(onClick = { vv.delete(); app.updateRinaVoicevox(false) }) { Text("받은 목소리 지우기", color = pal.sub) }
                 }
                 com.nihongoroad.app.Voicevox.State.FAILED -> {
@@ -668,6 +668,5 @@ fun RinaVoiceCard(app: AppState) {
                 }
             }
         }
-        Text(com.nihongoroad.app.Voicevox.CREDIT, fontSize = 11.5.sp, color = pal.sub)
     }
 }

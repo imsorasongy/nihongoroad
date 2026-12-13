@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.PaintingStyle
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,29 +50,30 @@ import com.nihongoroad.app.AppState
 import com.nihongoroad.app.R
 import com.nihongoroad.app.Tts
 
-/** 앱 전체에서 쓰는 색. 남색이 기본, 주홍이 포인트, 영역마다 색 하나. */
+/** 앱 전체에서 쓰는 색. 남색 밤 바탕에 밝게 보이는 색들. 등불색(주황→분홍)이 포인트, 영역마다 색 하나. */
 object Brand {
-    val Navy = Color(0xFF3B47B0)
-    val Vermilion = Color(0xFFE0482A)
-    val Vocab = Color(0xFF2563EB)
-    val Kanji = Color(0xFF7C3AED)
-    val Grammar = Color(0xFFB45309)
-    val Listen = Color(0xFF0D9488)
-    val Speak = Color(0xFFEA580C)
-    val Read = Color(0xFF475569)
-    val Dialogue = Color(0xFFDB2777)
-    val Right = Color(0xFF1F8A4C)
-    val Wrong = Color(0xFFC93A2B)
+    val Lantern = Color(0xFFFFB86B)
+    val Sakura = Color(0xFFFF7AA8)
+    val Navy = Color(0xFF5866E0)
+    val Vermilion = Color(0xFFFF7A59)
+    val Vocab = Color(0xFF5B8DFF)
+    val Kanji = Color(0xFFA57BFF)
+    val Grammar = Color(0xFFF0A043)
+    val Listen = Color(0xFF2DD4BF)
+    val Speak = Color(0xFFFF8A4C)
+    val Read = Color(0xFF94A3B8)
+    val Dialogue = Color(0xFFF472B6)
+    val Right = Color(0xFF3DD68C)
+    val Wrong = Color(0xFFFF6B5E)
 }
 
 class Palette(val bg: Color, val card: Color, val ink: Color, val sub: Color, val track: Color, val line: Color, val chip: Color)
 
 @Composable
-fun palette(): Palette = if (isSystemInDarkTheme()) {
-    Palette(Color(0xFF15171D), Color(0xFF23262F), Color(0xFFECEDF2), Color(0xFFA3A7B5), Color(0xFF353947), Color(0xFF2E313B), Color(0xFF2C2F39))
-} else {
-    Palette(Color(0xFFF6F4EF), Color.White, Color(0xFF1F2230), Color(0xFF6B6F80), Color(0xFFEEECE6), Color(0xFFF1EFEA), Color(0xFFF3F1EC))
-}
+fun palette(): Palette = NightPalette
+
+/** 남색 밤 바탕 색. */
+val NightPalette = Palette(Color(0xFF1B2044), Color(0xFF2A3163), Color(0xFFF3F4FF), Color(0xFFB9BEE6), Color(0xFF3C4480), Color(0xFF333A70), Color(0xFF323A72))
 
 private val ButtonShape = RoundedCornerShape(14.dp)
 
@@ -170,5 +177,28 @@ fun SpeakerCard(app: AppState, text: String, color: Color, idleLabel: String) {
                 )
             }
         }
+    }
+}
+
+/** 남색 바탕에 옅은 물결 무늬(세이가이하). 무늬 한 칸을 그림으로 한 번 만들어 바둑판처럼 깔아서 가벼움. */
+fun Modifier.nightBg(): Modifier = this.drawWithCache {
+    val tw = 40.dp.toPx()
+    val th = 20.dp.toPx()
+    val tile = ImageBitmap(tw.toInt().coerceAtLeast(1), th.toInt().coerceAtLeast(1))
+    val c = androidx.compose.ui.graphics.Canvas(tile)
+    val paint = androidx.compose.ui.graphics.Paint().apply {
+        color = Color.White.copy(alpha = 0.05f)
+        style = PaintingStyle.Stroke
+        strokeWidth = 1.5.dp.toPx()
+        isAntiAlias = true
+    }
+    val u = tw / 40f
+    for (r in listOf(18f, 12f, 6f)) c.drawCircle(Offset(20f * u, 20f * u), r * u, paint)
+    c.drawCircle(Offset(0f, 20f * u), 18f * u, paint)
+    c.drawCircle(Offset(40f * u, 20f * u), 18f * u, paint)
+    val brush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    onDrawBehind {
+        drawRect(NightPalette.bg)
+        drawRect(brush)
     }
 }

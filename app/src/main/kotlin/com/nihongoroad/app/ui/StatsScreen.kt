@@ -1,6 +1,17 @@
 package com.nihongoroad.app.ui
 
 import androidx.compose.foundation.Image
+import com.nihongoroad.app.R
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
@@ -64,67 +75,30 @@ fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}
     val maxMin = (mins.maxOrNull() ?: 0).coerceAtLeast(goal)
 
     Column(
-        Modifier.fillMaxSize().background(p.bg).padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().nightBg().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Text("통계", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
-        LevelAndBadges(app) { onOpen(Detail.AllBadges) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("연속", "$streak", "일", Brand.Vermilion, Modifier.weight(1f))
-            Tile("오늘", "${mins.last()}", "분", p.ink, Modifier.weight(1f))
-            Tile("총 공부", if (total >= 3600) "${total / 3600}" else "${total / 60}", if (total >= 3600) "시간" else "분", p.ink, Modifier.weight(1f))
-        }
-
-        // 이번 달 학습 달력: 오래 공부한 날일수록 진하게
-        SurfaceCard {
-            Header("${todayDate.monthValue}월 학습 달력", "진할수록 오래 공부한 날")
-            val lead = monthStart.dayOfWeek.value % 7 // 일요일 = 0
-            val days = todayDate.lengthOfMonth()
-            Row(Modifier.fillMaxWidth()) {
-                listOf("일", "월", "화", "수", "목", "금", "토").forEach {
-                    Text(it, fontSize = 10.5.sp, color = p.sub, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                }
-            }
-            val cells = lead + days
-            for (week in 0 until (cells + 6) / 7) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for (dow in 0 until 7) {
-                        val d = week * 7 + dow - lead + 1
-                        Box(Modifier.weight(1f).aspectRatio(1f)) {
-                            if (d in 1..days) {
-                                val day = monthStart.plusDays((d - 1).toLong()).toEpochDay()
-                                val m = minutesOn(day)
-                                val color = when {
-                                    day > today || m == 0 -> p.track
-                                    m * 3 < goal -> Brand.Navy.copy(alpha = 0.25f)
-                                    m < goal -> Brand.Navy.copy(alpha = 0.55f)
-                                    else -> Brand.Navy
-                                }
-                                var mod = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)).background(color)
-                                if (day == today) mod = mod.border(2.dp, Brand.Vermilion, RoundedCornerShape(7.dp))
-                                Box(mod, contentAlignment = Alignment.Center) {
-                                    Text("$d", fontSize = 9.sp, color = if (m >= goal && day <= today) Color.White else p.sub)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(1.dp))
-            }
+        Text("통계", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+        LevelCard(app)
+        // 숫자 네 칸: 그림, 숫자, 이름이 같은 높이에 줄 맞춰 놓임
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Kpi(R.drawable.badge_streak7, "${streak}일", "연속", Modifier.weight(1f))
+            Kpi(R.drawable.badge_first, if (total >= 3600) "${total / 3600}시간" else "${total / 60}분", "총 공부", Modifier.weight(1f))
+            Kpi(R.drawable.ic_vocab, "${levels.sumOf { it.vocabLearned }}", "익힌 단어", Modifier.weight(1f))
+            Kpi(R.drawable.ic_kanji, "${levels.sumOf { it.kanjiLearned }}", "익힌 한자", Modifier.weight(1f))
         }
 
         // 최근 14일 막대
-        SurfaceCard {
-            Header("최근 14일", "분")
-            Row(Modifier.fillMaxWidth().height(110.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        SurfaceCard(padding = 12.dp) {
+            Header("최근 14일", "하루 평균 ${mins.average().toInt()}분")
+            Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 mins.forEachIndexed { i, m ->
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (m > 0) Text("$m", fontSize = 9.sp, color = p.sub)
                         Box(
                             Modifier.fillMaxWidth()
                                 .fillMaxHeight((m.toFloat() / maxMin).coerceIn(0.02f, 0.85f))
                                 .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
-                                .background(if (i == 13) Brand.Vermilion else Brand.Navy.copy(alpha = 0.85f)),
+                                .background(if (i == 13) Brush.verticalGradient(listOf(Brand.Lantern, Brand.Sakura)) else Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF5866E0)))),
                         )
                     }
                 }
@@ -135,28 +109,29 @@ fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}
             }
         }
 
-        // 레벨별 진도
-        SurfaceCard {
+        // 레벨별 진도: 고리 다섯 개
+        SurfaceCard(padding = 12.dp) {
             Header("레벨별 진도", "익힘 기준")
-            levels.forEach { s ->
-                Column(Modifier.padding(bottom = 4.dp)) {
-                    Row {
-                        Text(s.level.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink, modifier = Modifier.weight(1f))
-                        Text("${s.percent}%", fontSize = 12.sp, color = p.sub)
+            Row(Modifier.fillMaxWidth()) {
+                levels.forEachIndexed { i, st ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                            val c = ringColors[i]
+                            Canvas(Modifier.size(42.dp)) {
+                                val w = 4.dp.toPx()
+                                val tl = Offset(w / 2, w / 2)
+                                val sz = Size(size.width - w, size.height - w)
+                                drawArc(Color.White.copy(alpha = 0.1f), 0f, 360f, false, tl, sz, style = Stroke(w))
+                                if (st.percent > 0) drawArc(c, -90f, 360f * st.percent / 100f, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
+                            }
+                            Text(st.level.label, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold, color = p.ink)
+                        }
+                        Text("${st.percent}%", fontSize = 12.sp, color = p.sub, style = TextStyle(fontFeatureSettings = "tnum"))
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(p.track)) {
-                        Box(Modifier.fillMaxWidth(s.percent / 100f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Brand.Navy))
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "단어 ${s.vocabLearned}/${s.vocabTotal} · 한자 ${s.kanjiLearned}/${s.kanjiTotal} · 문법 ${s.grammarLearned}/${s.grammarTotal} · 독해 ${s.readingDone}/${s.readingTotal} · 대화 ${s.dialogueDone}/${s.dialogueTotal}",
-                        fontSize = 11.sp, color = p.sub,
-                    )
                 }
             }
-            Text("'익힘'은 복습 간격이 7일 이상이 된 항목이에요.", fontSize = 11.5.sp, color = p.sub)
         }
+        BadgeRow(app) { onOpen(Detail.AllBadges) }
     }
 }
 
@@ -169,63 +144,69 @@ private fun Header(title: String, note: String) {
     }
 }
 
+private val ringColors = listOf(Color(0xFF2DD4BF), Color(0xFF5B8DFF), Color(0xFFFF7AA8), Color(0xFFA57BFF), Color(0xFF94A3B8))
+
+/** 숫자 칸 하나: 그림, 숫자, 이름. 모든 칸의 높이와 줄이 같음. */
 @Composable
-private fun Tile(label: String, value: String, unit: String, color: Color, modifier: Modifier) {
+private fun Kpi(icon: Int, value: String, label: String, modifier: Modifier) {
     val p = palette()
-    Column(modifier.clip(RoundedCornerShape(18.dp)).background(p.card).padding(14.dp)) {
-        Text(label, fontSize = 12.sp, color = p.sub)
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = color)) { append(value) }
-                withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.sub)) { append(unit) }
-            },
-            modifier = Modifier.padding(top = 4.dp),
-        )
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(p.card).padding(vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 그림·숫자·이름 줄마다 높이를 정해 두어 네 칸이 똑같이 맞음
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Image(painterResource(icon), null, Modifier.size(28.dp)) }
+        Box(Modifier.padding(top = 2.dp).height(22.dp), contentAlignment = Alignment.Center) {
+            Text(value, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        }
+        Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) { Text(label, fontSize = 11.sp, lineHeight = 14.sp, color = p.sub, maxLines = 1) }
     }
 }
 
-/** 레벨 카드와 최근 배지. */
+/** 레벨 카드: Lv 동그라미, 칭호, XP와 등불색 막대. */
 @Composable
-private fun LevelAndBadges(app: AppState, onAll: () -> Unit) {
+private fun LevelCard(app: AppState) {
     val p = palette()
-    val v = app.version
-    val totals = remember(v) { app.totals() }
+    val totals = remember(app.version) { app.totals() }
     val info = remember(totals) { app.levelInfo(totals) }
-    SurfaceCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFEEEDFE)), contentAlignment = Alignment.Center) {
-                Text("Lv${info.level}", fontWeight = FontWeight.ExtraBold, color = Color(0xFF534AB7), fontSize = 15.sp)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(info.title, fontWeight = FontWeight.Bold, color = p.ink)
-                Box(Modifier.padding(vertical = 5.dp).fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(p.track)) {
-                    Box(Modifier.fillMaxWidth(info.ratio).height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF7F77DD)))
-                }
-                Text("%,d / %,d XP".format(info.into, info.need), fontSize = 11.5.sp, color = p.sub)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF3A2F7A), p.card))).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Brand.Lantern, Brand.Sakura))), contentAlignment = Alignment.Center) {
+            Text("Lv${info.level}", fontWeight = FontWeight.ExtraBold, color = Color.White, fontSize = 15.sp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(info.title, fontSize = 12.sp, color = p.sub)
+            Text("%,d / %,d XP".format(info.into, info.need), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, style = TextStyle(fontFeatureSettings = "tnum"))
+            Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.12f))) {
+                Box(Modifier.fillMaxWidth(info.ratio).height(7.dp).clip(RoundedCornerShape(4.dp)).background(Brush.horizontalGradient(listOf(Brand.Lantern, Brand.Sakura))))
             }
         }
     }
+}
+
+/** 배지: 받은 것은 그림만, 남은 자리는 자물쇠 그림만. */
+@Composable
+private fun BadgeRow(app: AppState, onAll: () -> Unit) {
+    val p = palette()
+    val v = app.version
     val earned = remember(v) { Badges.all.mapNotNull { b -> app.badgeDay(b.id)?.let { b to it } }.sortedByDescending { it.second } }
-    SurfaceCard {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onAll), verticalAlignment = Alignment.CenterVertically) {
-            Text("배지 ${earned.size}/${Badges.all.size}", fontWeight = FontWeight.Bold, color = p.ink, modifier = Modifier.weight(1f))
-            Text("모두 보기 ›", fontSize = 13.sp, color = Brand.Navy, fontWeight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onAll).padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
+            Text("배지", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = p.ink, modifier = Modifier.weight(1f))
+            Text("${earned.size} / ${Badges.all.size} · 모두 보기 ›", fontSize = 12.sp, color = p.sub)
         }
-        if (earned.isEmpty()) {
-            Text("공부를 마치면 배지를 받을 수 있어요.", fontSize = 13.sp, color = p.sub)
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val shown = earned.take(4)
-                shown.forEach { (b, _) ->
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(painterResource(badgeRes(b.id)), null, Modifier.size(60.dp))
-                        Text(b.name, fontSize = 11.sp, color = p.sub, textAlign = TextAlign.Center, maxLines = 1)
-                    }
-                }
-                repeat(4 - shown.size) { Spacer(Modifier.weight(1f)) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onAll), horizontalArrangement = Arrangement.SpaceBetween) {
+            val shown = earned.take(5)
+            shown.forEach { (b, _) -> Image(painterResource(badgeRes(b.id)), null, Modifier.size(44.dp)) }
+            repeat(6 - shown.size) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).border(1.5.dp, Color.White.copy(alpha = 0.2f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Lock, null, tint = Brand.Lantern.copy(alpha = 0.8f), modifier = Modifier.size(20.dp)) }
             }
         }
-        Badges.next(totals)?.let { n -> Text("다음 배지: ${n.name} (${n.progress(totals)}/${n.target})", fontSize = 12.5.sp, color = p.sub) }
     }
 }
 

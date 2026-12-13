@@ -54,7 +54,7 @@ fun MockScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
     var level by rememberSaveable { mutableStateOf(app.settings.level) }
     val records = remember(level, app.version) { app.mockRecords(level) }
     Column(
-        Modifier.fillMaxSize().background(p.bg).padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().nightBg().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("모의고사", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))

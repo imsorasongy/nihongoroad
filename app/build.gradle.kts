@@ -12,8 +12,8 @@ android {
         applicationId = "com.nihongoroad.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.27"
+        versionCode = 31
+        versionName = "1.31"
     }
 
     buildTypes {

@@ -61,10 +61,10 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
         }
     }
     Column(
-        Modifier.fillMaxSize().background(p.bg).padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().nightBg().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("설정", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+        Text("설정", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
 
         SurfaceCard {
             Text("하루 공부 시간", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
@@ -75,12 +75,8 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
         SurfaceCard {
             Text("학습 레벨", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
             SegmentRow(Level.entries.map { it.label }, s.level.ordinal, { app.updateSettings(s.copy(level = Level.entries[it])) })
-            Text("새 단어·한자·문법·독해를 이 레벨부터 가져와요. 이 레벨을 다 하면 다음 레벨로 넘어가요.", fontSize = 12.5.sp, color = p.sub)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("아래 레벨도 포함", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.ink)
-                    Text("켜면 N5부터 아직 안 한 것을 먼저 가져와요.", fontSize = 12.5.sp, color = p.sub)
-                }
+                Text("아래 레벨도 포함", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.ink, modifier = Modifier.weight(1f))
                 Switch(checked = s.includeLower, onCheckedChange = { app.updateSettings(s.copy(includeLower = it)) })
             }
         }
@@ -94,26 +90,22 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
                 value = rate, onValueChange = { rate = it }, valueRange = 0.5f..1.5f, steps = 9,
                 onValueChangeFinished = { app.updateTtsRate(rate); app.tts.speak("こんにちは。よろしくお願いします。") },
             )
-            if (!app.tts.ready) {
-                Text(
-                    "일본어 음성(TTS)을 찾지 못했어요. 듣기와 예문 읽기에 필요해요. '음성 데이터 설치'를 눌러 일본어를 내려받아 주세요.",
-                    color = Brand.Wrong, fontSize = 13.sp,
-                )
+            // 폰 일본어 음성이 없을 때만(VOICEVOX를 안 쓸 때 필요)
+            if (!app.tts.ready && !app.rinaVoicevox) {
+                Text("폰에 일본어 음성이 없어요.", color = Brand.Wrong, fontSize = 13.sp)
+                TonalButton("음성 데이터 설치", { openTtsInstall() }, Modifier.fillMaxWidth())
             }
-            TonalButton("음성 데이터 설치", { openTtsInstall() }, Modifier.fillMaxWidth())
         }
 
         SurfaceCard {
             Text("문제 푸는 방식", fontWeight = FontWeight.Bold, color = p.ink)
             SegmentRow(listOf("객관식", "입력식"), if (app.typing) 1 else 0, { app.updateTyping(it == 1) })
-            Text("입력식은 읽기를 로마자로 쳐도 가나로 바뀌어요.", fontSize = 12.sp, color = p.sub)
         }
         AiSettingsCard(app)
         RinaVoiceCard(app)
 
-        if (app.tts.voices.isNotEmpty()) SurfaceCard {
-            Text("목소리", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
-            Text("누르면 그 목소리로 들려줘요. 대화에서는 남자·여자 목소리를 따로 써요.", fontSize = 12.5.sp, color = p.sub)
+        if (app.tts.voices.isNotEmpty() && !app.rinaVoicevox) SurfaceCard {
+            Text("폰 목소리", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
             val sample = "こんにちは。今日もいっしょに日本語を勉強しましょう。"
             var chosen by remember { mutableStateOf(app.tts.voiceName) }
             val opts: List<Pair<String?, String>> = listOf<Pair<String?, String>>(null to "기본") +
@@ -137,10 +129,6 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            Text(
-                "더 자연스럽게 들으려면: 폰 설정 › 텍스트 음성 변환에서 기본 엔진을 'Google 음성 서비스'로 하고, 일본어 음성 데이터를 내려받으세요.",
-                fontSize = 12.5.sp, color = p.sub,
-            )
             TonalButton("텍스트 음성 변환 설정 열기", {
                 try {
                     context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -150,28 +138,17 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
 
         SurfaceCard {
             TonalButton("레벨 테스트 다시 보기", { app.restartOnboarding() }, Modifier.fillMaxWidth())
-            Text("학습 기록은 그대로 두고 시작 레벨만 다시 정해요.", fontSize = 12.5.sp, color = p.sub)
             DangerButton("학습 기록 지우기", { confirmReset = true }, Modifier.fillMaxWidth().padding(top = 4.dp))
         }
 
         SurfaceCard {
-            Text("내용과 출처", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
+            Text("정보", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
             if (content != null) {
-                Text(
-                    "단어 ${content.allVocab.size}개 · 한자 ${content.allKanji.size}자 · 문법 ${content.allGrammar.size}개 · 독해 ${content.allReading.size}편",
-                    fontSize = 13.sp, color = p.ink,
-                )
+                Text("단어 ${content.allVocab.size} · 한자 ${content.allKanji.size} · 문법 ${content.allGrammar.size} · 독해 ${content.allReading.size}", fontSize = 12.5.sp, color = p.sub)
             }
-            Text(
-                "모든 설명, 예문, 문제는 이 앱을 위해 새로 쓴 것이에요. 레벨 나누기와 배우는 순서는 다음을 참고했어요: " +
-                    "みんなの日本語 초급 I·II와 げんき I·II(N5·N4 문법 순서), 日本語総まとめ와 新完全マスター 문법(N3~N1 주제별 구성), " +
-                    "옛 JLPT 급별 한자표와 공개된 비공식 JLPT 단어 목록. JLPT는 공식 출제 목록을 공개하지 않아서 레벨 경계는 대략적이에요.",
-                fontSize = 12.sp, color = p.sub,
-            )
-            Text("인터넷 없이 동작하고, 학습 기록은 이 폰 안에만 저장돼요.", fontSize = 12.sp, color = p.sub)
-            Text("목소리: VOICEVOX:九州そら(성리나·학습), VOICEVOX:四国めたん, VOICEVOX:春日部つむぎ, VOICEVOX:玄野武宏, VOICEVOX:剣崎雌雄", fontSize = 12.sp, color = p.sub)
+            Text(com.nihongoroad.app.Voicevox.CREDIT, fontSize = 12.sp, color = p.sub)
             val ver = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "" }
-            Text("앱 버전 $ver", fontSize = 12.sp, color = p.sub)
+            Text("버전 $ver", fontSize = 12.sp, color = p.sub)
         }
     }
 

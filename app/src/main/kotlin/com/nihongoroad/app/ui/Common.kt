@@ -77,7 +77,7 @@ fun SessionScaffold(
     }
     val p = palette()
     val bottom = remember { BottomSlot() }
-    Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().nightBg().statusBarsPadding().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

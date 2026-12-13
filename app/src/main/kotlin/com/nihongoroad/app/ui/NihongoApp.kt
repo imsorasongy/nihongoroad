@@ -1,20 +1,26 @@
 package com.nihongoroad.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import com.nihongoroad.app.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,15 +58,41 @@ fun NihongoApp(app: AppState) {
     }
 }
 
-private data class TabDef(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+private data class TabDef(val label: String, val icon: Int)
 
 private val tabs = listOf(
-    TabDef("오늘", Icons.Filled.Home),
-    TabDef("라이브러리", Icons.AutoMirrored.Filled.List),
-    TabDef("모의고사", Icons.Filled.Edit),
-    TabDef("통계", Icons.Filled.Star),
-    TabDef("설정", Icons.Filled.Settings),
+    TabDef("오늘", R.drawable.nav_today),
+    TabDef("라이브러리", R.drawable.nav_library),
+    TabDef("모의고사", R.drawable.nav_mock),
+    TabDef("통계", R.drawable.nav_stats),
+    TabDef("설정", R.drawable.nav_settings),
 )
+
+/** 하단 메뉴: 선 아이콘, 지금 화면만 등불색 알약으로 빛남. */
+@Composable
+private fun NavBar(tab: Int, onTab: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF161A38)).navigationBarsPadding().padding(top = 8.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+    ) {
+        tabs.forEachIndexed { i, t ->
+            val on = tab == i
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onTab(i) }.padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                var pill = Modifier.size(width = 52.dp, height = 32.dp).clip(RoundedCornerShape(16.dp))
+                if (on) pill = pill.background(Brush.linearGradient(listOf(Brand.Lantern, Brand.Sakura)))
+                Box(pill, contentAlignment = Alignment.Center) {
+                    Icon(painterResource(t.icon), contentDescription = null, tint = if (on) Color.White else NavOff, modifier = Modifier.size(22.dp))
+                }
+                Text(t.label, maxLines = 1, fontSize = 11.sp, color = if (on) Color.White else NavOff, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+private val NavOff = Color(0xFF8E94C4)
 
 @Composable
 private fun MainShell(app: AppState) {
@@ -84,18 +116,7 @@ private fun MainShell(app: AppState) {
                 d is Detail.AllBadges -> BadgesScreen(app, pop)
                 d != null -> DetailScreen(app, d, pop)
                 else -> Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            tabs.forEachIndexed { i, t ->
-                                NavigationBarItem(
-                                    selected = tab == i,
-                                    onClick = { tab = i },
-                                    icon = { Icon(t.icon, contentDescription = null) },
-                                    label = { Text(t.label, maxLines = 1, fontSize = 11.sp) },
-                                )
-                            }
-                        }
-                    },
+                    bottomBar = { NavBar(tab) { tab = it } },
                 ) { pad ->
                     when (tab) {
                         0 -> HomeScreen(app, pad) { session = it }

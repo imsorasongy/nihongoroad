@@ -2,6 +2,7 @@ package com.nihongoroad.app.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
@@ -34,6 +38,67 @@ import kotlin.math.roundToInt
 
 private const val PATCH_X = 456
 private const val PATCH_Y = 352
+
+/** 눈 조각 자리(그림 좌표). 반쯤 감은 눈과 감은 눈을 같은 그림에서 눈 둘레만 잘라 냄. */
+private const val EYE_X = 405
+private const val EYE_Y = 238
+
+/** 눈 깜빡임: 0 뜬 눈, 1 반쯤, 2 감음. 2.5~5.5초마다 한 번(가끔 두 번) 깜빡임. */
+@Composable
+fun rememberBlink(): Int {
+    var e by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        val r = kotlin.random.Random(System.nanoTime())
+        while (true) {
+            delay(2500L + r.nextLong(3000L))
+            repeat(if (r.nextInt(6) == 0) 2 else 1) {
+                e = 1; delay(55); e = 2; delay(90); e = 1; delay(55); e = 0; delay(140)
+            }
+        }
+    }
+    return e
+}
+
+@Composable
+private fun eyePatches(): List<ImageBitmap> = listOf(
+    ImageBitmap.imageResource(R.drawable.seong_eye_half),
+    ImageBitmap.imageResource(R.drawable.seong_eye_closed),
+)
+
+private fun DrawScope.drawEye(eyes: List<ImageBitmap>, eye: Int, crop: Rect, scale: Float) {
+    if (eye == 0) return
+    val p = eyes[eye - 1]
+    drawImage(
+        p,
+        dstOffset = IntOffset(((EYE_X - crop.left) * scale).roundToInt(), ((EYE_Y - crop.top) * scale).roundToInt()),
+        dstSize = IntSize((p.width * scale).roundToInt(), (p.height * scale).roundToInt()),
+        filterQuality = FilterQuality.High,
+    )
+}
+
+/** 홈 맨 위에 서 있는 리나: 배경 없이, 눈을 깜빡이고 아주 작게 숨 쉬듯 움직임. */
+@Composable
+fun QuietRina(modifier: Modifier = Modifier) {
+    val img = ImageBitmap.imageResource(R.drawable.seong_full)
+    val eyes = eyePatches()
+    val eye = rememberBlink()
+    val breath = androidx.compose.animation.core.rememberInfiniteTransition(label = "숨")
+    val b by breath.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(2100, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "숨",
+    )
+    Canvas(modifier.graphicsLayer {
+        translationY = -2.dp.toPx() * b
+        scaleX = 1f + 0.006f * b; scaleY = scaleX
+        transformOrigin = TransformOrigin(0.5f, 1f)
+    }) {
+        val scale = minOf(size.width / img.width, size.height / img.height)
+        val full = Rect(0f, 0f, img.width.toFloat(), img.height.toFloat())
+        drawImage(img, dstOffset = IntOffset(0, 0), dstSize = IntSize((img.width * scale).roundToInt(), (img.height * scale).roundToInt()), filterQuality = FilterQuality.High)
+        drawEye(eyes, eye, full, scale)
+    }
+}
 
 /** 입 모양 조각. 0이면 다문 입(얼굴 그림 그대로). */
 private val mouthRes = intArrayOf(
@@ -105,6 +170,8 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
     val img = ImageBitmap.imageResource(R.drawable.seong_full)
     val room = ImageBitmap.imageResource(R.drawable.seong_room)
     val patches = mouthRes.map { if (it == 0) null else ImageBitmap.imageResource(it) }
+    val eyes = eyePatches()
+    val eye = rememberBlink()
     var prev by remember { mutableStateOf(M_CLOSED) }
     var cur by remember { mutableStateOf(M_CLOSED) }
     val fade = remember { Animatable(1f) }
@@ -136,6 +203,7 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
             dstSize = IntSize((img.width * scale).roundToInt(), (img.height * scale).roundToInt()),
             filterQuality = FilterQuality.High,
         )
+        drawEye(eyes, eye, crop, scale)
         if (t < 1f) patches[prev]?.let { drawPatch(it, crop, scale, 1f - t) }
         patches[cur]?.let { drawPatch(it, crop, scale, t) }
     }

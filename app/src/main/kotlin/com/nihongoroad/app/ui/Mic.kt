@@ -262,7 +262,7 @@ fun rememberMic(prompt: String, continuous: Boolean = false, onResult: (List<Str
 
 /** 마이크 버튼. 듣는 동안 소리에 맞춰 커졌다 작아지고, 들린 말을 아래에 보여 줌. */
 @Composable
-fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌러서 말하기") {
+fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌러서 말하기", showHeard: Boolean = true) {
     val pal = palette()
     val scale by animateFloatAsState(if (mic.listening) 1f + mic.level * 0.18f else 1f, label = "mic")
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -282,7 +282,7 @@ fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌
             fontSize = 13.sp, color = if (mic.listening) Brand.Wrong else pal.sub,
         )
         val shown = (mic.heard + " " + mic.partial).trim()
-        if (mic.listening && shown.isNotBlank()) {
+        if (showHeard && mic.listening && shown.isNotBlank()) {
             Text(shown, fontSize = 17.sp, color = pal.ink, textAlign = TextAlign.Center)
         }
         mic.error?.let { Text(it, fontSize = 13.sp, color = Brand.Wrong, textAlign = TextAlign.Center) }
