@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -155,21 +156,44 @@ fun InfoCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
     SurfaceCard(modifier, content = content)
 }
 
+/** 작은 스피커 단추: 누르면 읽어 줌. */
 @Composable
-fun BigText(text: String) {
+fun SpeakerIcon(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 34.dp) {
+    Box(
+        Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(Brand.Navy.copy(alpha = 0.22f)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            androidx.compose.ui.res.painterResource(com.nihongoroad.app.R.drawable.ic_speaker), contentDescription = "듣기",
+            tint = Color(0xFFAEB6FF), modifier = Modifier.size(size * 0.58f),
+        )
+    }
+}
+
+/** 큰 단어. onSpeak가 있으면 왼쪽에 스피커 단추. */
+@Composable
+fun BigText(text: String, onSpeak: (() -> Unit)? = null) {
     val size = when {
         text.length <= 4 -> 56
         text.length <= 10 -> 36
         else -> 24
     }
-    Text(
-        text,
-        fontSize = size.sp,
-        lineHeight = (size * 1.3f).sp,
-        fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        if (onSpeak != null) {
+            SpeakerIcon(onSpeak, 38.dp)
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(
+            text,
+            fontSize = size.sp,
+            lineHeight = (size * 1.3f).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        // 단어가 가운데에 오도록 오른쪽에도 같은 폭을 비워 둠
+        if (onSpeak != null) Spacer(Modifier.width(50.dp))
+    }
 }
 
 /**

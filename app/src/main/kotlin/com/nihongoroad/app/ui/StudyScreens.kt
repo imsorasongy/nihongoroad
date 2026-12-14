@@ -241,7 +241,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
             when (Keys.kind(key)) {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key)!!
-                    BigText(v.w)
+                    BigText(v.w, if (isNew || revealed) ({ app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }) else null)
                     if (isNew || revealed) {
                         LaunchedEffect(key, round) { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
                         VocabBack(app, v)

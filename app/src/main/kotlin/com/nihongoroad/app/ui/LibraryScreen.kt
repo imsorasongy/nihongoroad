@@ -241,7 +241,7 @@ private fun DetailPage(app: AppState, d: Detail, onClose: () -> Unit, count: Str
     }
     SessionScaffold(app, title, null, onClose, count = count, actions = star) {
         when (d) {
-            is Detail.V -> { BigText(d.v.w); VocabBack(app, d.v) }
+            is Detail.V -> { BigText(d.v.w) { app.tts.speak(com.nihongoroad.app.wordSay(d.v.w, d.v.r)) }; VocabBack(app, d.v) }
             is Detail.K -> { BigText(d.k.k); KanjiBack(app, d.k) }
             is Detail.G -> GrammarLesson(app, d.g)
             is Detail.R -> ReadingBody(app, d.r)

@@ -12,6 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -166,7 +170,7 @@ fun rememberMouth(tts: Tts): Int {
  * 성리나 그림. upperBody면 상반신이 보이게 화면 비율에 맞춰 자르고, 아니면 얼굴 둘레만.
  */
 @Composable
-fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean = false) {
+fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean = false, dusk: Boolean = false) {
     val img = ImageBitmap.imageResource(R.drawable.seong_full)
     val room = ImageBitmap.imageResource(R.drawable.seong_room)
     val patches = mouthRes.map { if (it == 0) null else ImageBitmap.imageResource(it) }
@@ -183,6 +187,14 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
         fade.animateTo(1f, tween(55))
     }
     val t = fade.value
+    // 영상통화: 아주 작게 숨 쉬듯 오르내림(4.2초에 한 번)
+    val breath = androidx.compose.animation.core.rememberInfiniteTransition(label = "숨")
+    val b by breath.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(2100, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "숨",
+    )
+    val lift = if (dusk) b else 0f
     Canvas(modifier) {
         // 집 배경을 화면에 꽉 채움(가운데 기준으로 자름)
         val bs = maxOf(size.width / room.width, size.height / room.height)
@@ -194,9 +206,15 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
             dstSize = IntSize(bw.roundToInt(), bh.roundToInt()),
             filterQuality = FilterQuality.High,
         )
+        // 저녁빛: 뒤 거실에만 보랏빛을 곱해 덮음(리나 얼굴은 그대로)
+        if (dusk) drawRect(
+            Brush.verticalGradient(0f to Color(0xB33A2F7A), 0.55f to Color(0x737850A0), 1f to Color(0x40FF8C6E)),
+            blendMode = BlendMode.Multiply,
+        )
         // 투명 성리나 그림: crop(그림 좌표)이 화면에 오도록 통째로 늘려 그림. crop이 그림 밖이어도 배경이 보임.
         val crop = if (upperBody) bodyCrop(size) else Rect(332f, 90f, 712f, 470f)
         val scale = size.width / crop.width
+        translate(top = -3.dp.toPx() * lift) {
         drawImage(
             img,
             dstOffset = IntOffset((-crop.left * scale).roundToInt(), (-crop.top * scale).roundToInt()),
@@ -206,6 +224,12 @@ fun SeongPortrait(mouth: Int, modifier: Modifier = Modifier, upperBody: Boolean 
         drawEye(eyes, eye, crop, scale)
         if (t < 1f) patches[prev]?.let { drawPatch(it, crop, scale, 1f - t) }
         patches[cur]?.let { drawPatch(it, crop, scale, t) }
+        }
+        if (dusk) {
+            // 오른쪽 위 구석 등불빛, 아래는 남색으로 살짝 어둡게
+            drawRect(Brush.radialGradient(listOf(Color(0x38FFB86B), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.96f, size.height * 0.04f), radius = size.width * 0.45f))
+            drawRect(Brush.verticalGradient(0.78f to Color.Transparent, 1f to Color(0x801B2044)))
+        }
     }
 }
 

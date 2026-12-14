@@ -262,14 +262,21 @@ fun rememberMic(prompt: String, continuous: Boolean = false, onResult: (List<Str
 
 /** 마이크 버튼. 듣는 동안 소리에 맞춰 커졌다 작아지고, 들린 말을 아래에 보여 줌. */
 @Composable
-fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌러서 말하기", showHeard: Boolean = true) {
+fun MicButton(mic: Mic, color: Color, size: Dp = 84.dp, idleLabel: String = "눌러서 말하기", showHeard: Boolean = true, lantern: Boolean = false) {
     val pal = palette()
     val scale by animateFloatAsState(if (mic.listening) 1f + mic.level * 0.18f else 1f, label = "mic")
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.padding(top = 6.dp).size(size * 1.25f), contentAlignment = Alignment.Center) {
             if (mic.listening) Box(Modifier.size(size).scale(1.12f + mic.level * 0.25f).clip(CircleShape).background(color.copy(alpha = 0.18f)))
+            // lantern: 등불색(주황→분홍)으로 은은하게 빛나는 버튼
+            if (lantern && !mic.listening) Box(Modifier.size(size).scale(1.22f).clip(CircleShape).background(Brand.Sakura.copy(alpha = 0.2f)))
+            val bg = when {
+                mic.listening -> Modifier.background(Brand.Wrong)
+                lantern -> Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Brand.Lantern, Brand.Sakura)))
+                else -> Modifier.background(color)
+            }
             Box(
-                Modifier.size(size).scale(scale).clip(CircleShape).background(if (mic.listening) Brand.Wrong else color).clickable { mic.start() },
+                Modifier.size(size).scale(scale).clip(CircleShape).then(bg).clickable { mic.start() },
                 contentAlignment = Alignment.Center,
             ) { Text(if (mic.listening) "■" else "🎤", fontSize = (size.value * 0.4f).sp, color = Color.White) }
         }

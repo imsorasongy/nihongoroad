@@ -54,14 +54,15 @@ fun VocabBack(app: AppState, v: Vocab) {
         ReadingLine(v.r)
         Text(v.ko, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         posLabel[v.pos]?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        SpeakButton(app, v.r)
     }
     if (v.ex.isNotBlank()) {
         InfoCard {
-            Text(v.ex, fontSize = 18.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SpeakerIcon({ app.tts.speak(v.ex) })
+                Text(v.ex, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            }
             Text(v.exr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(v.exko)
-            SpeakButton(app, v.ex, "예문 듣기")
         }
     }
     val content = app.content ?: return
@@ -146,10 +147,10 @@ fun KanjiBack(app: AppState, k: Kanji) {
             Text("이 한자가 들어간 말", fontWeight = FontWeight.Bold)
             k.w.forEach { w ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SpeakerIcon({ app.tts.speak(com.nihongoroad.app.wordSay(w.getOrElse(0) { "" }, w.getOrElse(1) { "" })) }, 30.dp)
                     Text(w.getOrElse(0) { "" }, fontSize = 18.sp)
                     Text(w.getOrElse(1) { "" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.getOrElse(2) { "" }, modifier = Modifier.weight(1f))
-                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(com.nihongoroad.app.wordSay(w.getOrElse(0) { "" }, w.getOrElse(1) { "" })) }
                 }
             }
         }
@@ -164,10 +165,10 @@ fun KanjiBack(app: AppState, k: Kanji) {
             Text("내가 배운 단어 속 ${k.k}", fontWeight = FontWeight.Bold)
             learned.forEach { w ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SpeakerIcon({ app.tts.speak(com.nihongoroad.app.wordSay(w.w, w.r)) }, 30.dp)
                     Text(w.w, fontSize = 18.sp)
                     Text(w.r, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(w.ko, modifier = Modifier.weight(1f), maxLines = 1)
-                    PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(com.nihongoroad.app.wordSay(w.w, w.r)) }
                 }
             }
         }

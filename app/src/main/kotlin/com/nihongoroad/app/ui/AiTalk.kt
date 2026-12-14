@@ -242,7 +242,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     val lastRina = lines.lastOrNull { it is Line.Rina } as Line.Rina?
     val lastMe = lines.lastOrNull { it is Line.Me } as Line.Me?
     val subtitle = app.aiSubtitle
-    Column(Modifier.fillMaxSize().background(CallBg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().nightBg().statusBarsPadding().navigationBarsPadding()) {
         // 위: 닫기, 이름과 통화 시간, 자막 버튼
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "끊기", tint = Color.White.copy(alpha = 0.8f)) }
@@ -261,7 +261,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         }
         // 가운데: 성리나 화면. 아래에 지금 하는 말만 자막으로
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFFF4EFE8))) {
-            SeongPortrait(v, Modifier.fillMaxSize(), upperBody = true)
+            SeongPortrait(v, Modifier.fillMaxSize(), upperBody = true, dusk = true)
             if (app.tts.speaking) {
                 Text(
                     "● 말하는 중", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
@@ -306,7 +306,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         }
         // 아래: 힌트, 마이크, 글로 쓰기, 끊기
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(pal.bg)
+            Modifier.fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -318,8 +318,8 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                     hints.take(2).forEach { h ->
                         Text(
                             h, fontSize = 12.5.sp, color = pal.ink, maxLines = 1,
-                            modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, pal.track, RoundedCornerShape(10.dp)).clickable { speak(h) }
+                            modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(12.dp)).background(pal.card)
+                                .border(1.dp, pal.track, RoundedCornerShape(12.dp)).clickable { speak(h) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -332,7 +332,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                     PillButton("보내기", Rina) { send(draft) }
                 }
             } else if (!finished) {
-                Box(Modifier.alpha(if (loading) 0.4f else 1f)) { MicButton(mic, Rina, size = 62.dp, idleLabel = if (loading) "리나가 대답하는 중" else "눌러서 대답하기", showHeard = false) }
+                Box(Modifier.alpha(if (loading) 0.4f else 1f)) { MicButton(mic, Rina, size = 62.dp, idleLabel = if (loading) "리나가 대답하는 중" else "눌러서 대답하기", showHeard = false, lantern = true) }
             }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -350,14 +350,14 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     }
 }
 
-private val CallBg = Color(0xFF15171D)
-private val CallAccent = Color(0xFFFFB8D4)
+private val CallAccent = Brand.Lantern
 
 /** 영상 위에 얹는 반투명 자막 칸. */
 @Composable
 private fun Caption(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.62f))
+        modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xB8161A38))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
         content = content,
