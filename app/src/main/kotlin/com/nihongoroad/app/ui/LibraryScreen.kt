@@ -235,13 +235,18 @@ private fun DetailPage(app: AppState, d: Detail, onClose: () -> Unit, count: Str
         else -> ""
     }
     val star: (@Composable () -> Unit)? = when (d) {
-        is Detail.V -> { { StarButton(app, d.v.id) } }
         is Detail.K -> { { StarButton(app, d.k.id) } }
         else -> null
     }
     SessionScaffold(app, title, null, onClose, count = count, actions = star) {
         when (d) {
-            is Detail.V -> { BigText(d.v.w) { app.tts.speak(com.nihongoroad.app.wordSay(d.v.w, d.v.r)) }; VocabBack(app, d.v) }
+            is Detail.V -> {
+                // 단어 카드와 같은 모양: 그림 / 읽기 / 스피커·단어·별표 / 뜻
+                val say = com.nihongoroad.app.wordSay(d.v.w, d.v.r)
+                androidx.compose.runtime.LaunchedEffect(d.v.id) { app.voicevox.warm(say) }
+                PicWordHead(d.v.id, d.v.w, d.v.r, d.v.ko, { app.tts.speak(say) }) { StarButton(app, d.v.id) }
+                VocabBack(app, d.v, head = false)
+            }
             is Detail.K -> { BigText(d.k.k); KanjiBack(app, d.k) }
             is Detail.G -> GrammarLesson(app, d.g)
             is Detail.R -> ReadingBody(app, d.r)
