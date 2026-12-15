@@ -58,7 +58,7 @@ fun WordPic(vocabId: String, size: Dp, modifier: Modifier = Modifier): Boolean {
 
 /** 그림 왼쪽, 읽기·단어·뜻 오른쪽. */
 @Composable
-fun PicWordHead(vocabId: String, word: String, reading: String, meaning: String, onSpeak: () -> Unit) {
+fun PicWordHead(vocabId: String, word: String, reading: String, meaning: String, onSpeak: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
     val p = palette()
     androidx.compose.foundation.layout.Row(
         androidx.compose.ui.Modifier.fillMaxWidth(),
@@ -68,10 +68,13 @@ fun PicWordHead(vocabId: String, word: String, reading: String, meaning: String,
         WordPic(vocabId, 112.dp)
         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
             if (reading != word) androidx.compose.material3.Text(reading, fontSize = 15.sp, color = p.sub)
-            androidx.compose.material3.Text(word, fontSize = if (word.length <= 4) 42.sp else 30.sp, lineHeight = 48.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = p.ink)
+            // 스피커 · 단어 · 별표를 한 줄에
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                SpeakerIcon(onSpeak, 34.dp)
+                androidx.compose.material3.Text(word, fontSize = if (word.length <= 4) 40.sp else 28.sp, lineHeight = 46.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = p.ink, modifier = androidx.compose.ui.Modifier.weight(1f, fill = false))
+                trailing?.invoke()
+            }
             androidx.compose.material3.Text(meaning, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = androidx.compose.ui.graphics.Color(0xFFFFE2C6))
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(6.dp))
-            SpeakerIcon(onSpeak, 34.dp)
         }
     }
 }

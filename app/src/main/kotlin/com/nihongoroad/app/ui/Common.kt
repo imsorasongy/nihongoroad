@@ -189,7 +189,7 @@ fun SpeakerIcon(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 34.dp, 
 
 /** 큰 단어. onSpeak가 있으면 왼쪽에 스피커 단추. */
 @Composable
-fun BigText(text: String, onSpeak: (() -> Unit)? = null) {
+fun BigText(text: String, onSpeak: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val size = when {
         text.length <= 4 -> 56
         text.length <= 10 -> 36
@@ -209,7 +209,8 @@ fun BigText(text: String, onSpeak: (() -> Unit)? = null) {
             modifier = Modifier.weight(1f, fill = false),
         )
         // 단어가 가운데에 오도록 오른쪽에도 같은 폭을 비워 둠
-        if (onSpeak != null) Spacer(Modifier.width(50.dp))
+        if (trailing != null) { Spacer(Modifier.width(12.dp)); Box(Modifier.width(38.dp), contentAlignment = Alignment.Center) { trailing() } }
+        else if (onSpeak != null) Spacer(Modifier.width(50.dp))
     }
 }
 

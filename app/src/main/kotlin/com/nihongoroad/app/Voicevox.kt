@@ -19,6 +19,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -101,7 +104,7 @@ class Voicevox(private val context: Context, private val tts: Tts) {
             Os.setenv("TMPDIR", context.cacheDir.absolutePath, true)
             val ort = Onnxruntime.loadOnce().filename("libvoicevox_onnxruntime.so").perform()
             val s = Synthesizer.builder(ort, OpenJtalk(dicDir.absolutePath))
-                .cpuNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4)).build()
+                .cpuNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6)).build()
             models.forEach { (n, _) -> VoiceModelFile(modelFile(n).absolutePath).use { s.loadVoiceModel(it).perform() } }
             synth = s
             state = State.READY
@@ -138,6 +141,8 @@ class Voicevox(private val context: Context, private val tts: Tts) {
             partsOf(text, quick && i == first).forEachIndexed { j, p -> parts += Part(if (lines) i else -1, p, styleOf(spec), j == 0 && parts.isNotEmpty()) }
         }
         if (parts.isEmpty()) return false
+        val call = System.currentTimeMillis()
+        android.util.Log.i("NRVV", "읽기 요청: 조각 ${parts.size}개, 저장된 것 ${parts.count { found(it.style, it.text) != null }}개, 미리 만드는 중=${aheadJob?.isActive}")
         if (s == null && parts.any { found(it.style, it.text) == null }) return false
         stop()
         // 소리를 만드는 동안에도 '읽는 중'으로 보이게(멈추기 버튼, 대화 진행이 기다리도록)
@@ -148,21 +153,28 @@ class Voicevox(private val context: Context, private val tts: Tts) {
         playJob = scope.launch {
             launch(Dispatchers.IO) {
                 cacheDir.mkdirs()
-                parts.forEachIndexed { i, p ->
+                wanted.incrementAndGet()
+                try { parts.forEachIndexed { i, p ->
+                    ensureActive() // 멈췄으면 남은 조각은 만들지 않음
                     val f = found(p.style, p.text) ?: File(cacheDir, cacheName(p.style, p.text) + ".wav")
                     if (!f.exists() && s != null) {
                         val t0 = System.currentTimeMillis()
                         // 한 조각이 실패해도 멈춰 버리지 않고 다음 조각으로 넘어감
-                        val wav = runCatching { s.synthesis(makeQuery(s, p.text, p.style), p.style).perform() }
-                            .onFailure { android.util.Log.w("Voicevox", "만들기 실패: ${p.text.take(30)}", it) }.getOrNull() ?: return@forEachIndexed
+                        // 기다리는 동안 미리 만들기가 같은 소리를 만들었으면 그걸 씀
+                        val wav = runCatching { synthLock.withLock { ensureActive(); if (f.exists()) null else s.synthesis(makeQuery(s, p.text, p.style), p.style).perform() } }
+                            .onFailure { android.util.Log.w("Voicevox", "만들기 실패: ${p.text.take(30)}", it) }.getOrNull()
                         if (i == 0) lastMs = System.currentTimeMillis() - t0
-                        val tmp = File(cacheDir, f.name + ".tmp")
-                        tmp.writeBytes(wav)
-                        tmp.renameTo(f)
+                        android.util.Log.i("NRVV", "조각 $i 만듦 ${p.text.length}자 ${System.currentTimeMillis() - t0}ms (요청 후 +${System.currentTimeMillis() - call}ms)")
+                        if (wav != null) {
+                            val tmp = File(cacheDir, f.name + ".tmp")
+                            tmp.writeBytes(wav)
+                            tmp.renameTo(f)
+                        }
+                        if (!f.exists()) return@forEachIndexed
                     } else if (i == 0) lastMs = 0
                     f.setLastModified(System.currentTimeMillis())
                     ready.send(p to f)
-                }
+                } } finally { wanted.decrementAndGet() }
                 ready.close()
                 trimCache()
             }
@@ -174,7 +186,11 @@ class Voicevox(private val context: Context, private val tts: Tts) {
                 }
             }
             // 문장 사이 쉼은 소리 파일 끝에 넣어 두어서 따로 기다리지 않음
-            for ((p, mp) in opened) play(shown(p.text), mp, p.line)
+            var firstPlay = true
+            for ((p, mp) in opened) {
+                if (firstPlay) { firstPlay = false; android.util.Log.i("NRVV", "첫 소리 +${System.currentTimeMillis() - call}ms") }
+                play(shown(p.text), mp, p.line)
+            }
             tts.externalEnd()
         }
         return true
@@ -193,10 +209,17 @@ class Voicevox(private val context: Context, private val tts: Tts) {
             val t = text.trim()
             val cut = Regex("[。！？!?]").find(t)?.range?.last
             if (cut != null && cut < t.length - 1) {
-                if (cut > 0) return listOf(t.substring(0, cut + 1).trim()) + rest(t.substring(cut + 1))
+                if (cut > 0) return firstBits(t.substring(0, cut + 1).trim()) + rest(t.substring(cut + 1))
             }
         }
         return rest(text)
+    }
+
+    /** 첫 문장이 길면 앞쪽 、에서 한 번 더 잘라 첫 소리를 더 빨리. */
+    private fun firstBits(s: String): List<String> {
+        if (s.length <= 16) return listOf(s)
+        val c = s.indexOf('、', 4)
+        return if (c in 4..(s.length - 4)) listOf(s.substring(0, c + 1), s.substring(c + 1)) else listOf(s)
     }
 
     /** 문단마다, 긴 문단은 문장 경계에서 CHUNK 글자쯤으로 나눔. */
@@ -248,6 +271,9 @@ class Voicevox(private val context: Context, private val tts: Tts) {
     }
 
     // ---------- 미리 만들어 두기 ----------
+    // 소리는 한 번에 하나씩 만듦(여럿이 동시에 만들면 서로 느려짐). 누른 소리가 기다리는 중이면 미리 만들기는 쉼.
+    private val synthLock = Mutex()
+    private val wanted = java.util.concurrent.atomic.AtomicInteger(0)
     private val ahead = ArrayDeque<Pair<Int, String>>()
     private var aheadJob: Job? = null
 
@@ -255,6 +281,34 @@ class Voicevox(private val context: Context, private val tts: Tts) {
      * 곧 읽을 문장들을 뒤에서 미리 만들어 저장해 둠(누르면 바로 나오게).
      * 새로 부른 목록을 맨 앞에 두고(지금 화면 것 먼저), 남은 이전 목록은 뒤에 둠. 읽어 주는 중에는 쉬었다가 이어서 만듦.
      */
+    /** 곧 누를 짧은 소리(단어 팝업)를 바로 먼저 만들어 둠. 미리 만들기보다 앞서고, 읽는 중이어도 끼어듦. */
+    fun warm(text: String) {
+        val s = synth ?: return
+        val parts = partsOf(text).filter { found(styleOf(null), it) == null }
+        if (parts.isEmpty()) return
+        wanted.incrementAndGet()
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (t in parts) {
+                    val st = styleOf(null)
+                    runCatching {
+                        synthLock.withLock {
+                            if (found(st, t) == null) {
+                                val pt = System.currentTimeMillis()
+                                val wav = s.synthesis(makeQuery(s, t, st), st).perform()
+                                cacheDir.mkdirs()
+                                val f = File(cacheDir, cacheName(st, t) + ".wav")
+                                val tmp = File(cacheDir, f.name + ".w")
+                                tmp.writeBytes(wav); tmp.renameTo(f)
+                                android.util.Log.i("NRVV", "단어 먼저 만듦 ${t.length}자 ${System.currentTimeMillis() - pt}ms")
+                            }
+                        }
+                    }
+                }
+            } finally { wanted.decrementAndGet() }
+        }
+    }
+
     fun prefetch(items: List<Pair<String, VoiceSpec?>>) {
         if (synth == null) return
         val list = items.flatMap { (t, spec) -> partsOf(t).map { styleOf(spec) to it } }.distinct()
@@ -267,12 +321,14 @@ class Voicevox(private val context: Context, private val tts: Tts) {
         aheadJob = scope.launch(Dispatchers.IO) {
             while (true) {
                 // 읽어 주는 중이면 기다림(지금 읽는 소리를 먼저 만들도록)
-                while (playJob?.isActive == true) delay(150)
+                while (playJob?.isActive == true || wanted.get() > 0) delay(150)
                 val (st, t) = synchronized(ahead) { ahead.removeFirstOrNull() } ?: break
                 val s = synth ?: break
                 if (found(st, t) != null) continue
                 runCatching {
-                    val wav = s.synthesis(makeQuery(s, t, st), st).perform()
+                    val pt = System.currentTimeMillis()
+                    val wav = synthLock.withLock { s.synthesis(makeQuery(s, t, st), st).perform() }
+                    android.util.Log.i("NRVV", "미리 만듦 ${t.length}자 ${System.currentTimeMillis() - pt}ms")
                     cacheDir.mkdirs()
                     val f = File(cacheDir, cacheName(st, t) + ".wav")
                     val tmp = File(cacheDir, f.name + ".p")
@@ -415,7 +471,7 @@ class Voicevox(private val context: Context, private val tts: Tts) {
         const val STYLE = 16
         const val CREDIT = "VOICEVOX:九州そら, 四国めたん, 春日部つむぎ, 玄野武宏, 剣崎雌雄"
         /** 한 번에 만드는 최대 길이(글자 수). 문단이 이보다 길 때만 나눔. */
-        const val CHUNK = 90
+        const val CHUNK = 30
         /** 억양 폭(1.0이 기본). 낮추면 음이 덜 튀고 차분해짐. */
         const val INTONATION = 0.7
         const val MODEL_BASE = "https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/"

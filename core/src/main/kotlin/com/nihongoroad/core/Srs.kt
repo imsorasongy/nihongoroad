@@ -31,7 +31,7 @@ object Srs {
         var ease = card.ease
         var lapses = card.lapses
         val interval: Int = when (grade) {
-            Grade.AGAIN -> { lapses += 1; ease -= 0.2; 0 }
+            Grade.AGAIN -> { lapses += 1; ease -= 0.2; 1 } // 까먹었으면 다음 날 다시
             Grade.HARD -> { ease -= 0.15; max(1, (card.interval * 1.2).roundToInt()) }
             Grade.GOOD -> goodInterval(card)
             Grade.EASY -> { ease += 0.15; max(goodInterval(card) + 1, (goodInterval(card) * 1.3).roundToInt()) }

@@ -246,7 +246,8 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
             }
         } else {
             val isNew = app.card(key) == null && key !in graded
-            fun next(g: Grade) {
+            // again: 이번 공부 안에서 한 번 더 보여 줌(문법 문제를 틀렸을 때만). 카드 버튼은 다음 날로.
+            fun next(g: Grade, again: Boolean = g == Grade.AGAIN) {
                 if (key !in graded) {
                     app.grade(key, g)
                     graded = graded + key
@@ -254,16 +255,13 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     // 이번에 틀렸다가 다시 맞힌 카드는 내일 다시 보도록 일정만 잡음
                     app.grade(key, Grade.GOOD)
                 }
-                queue = queue.drop(1) + if (g == Grade.AGAIN) listOf(key) else emptyList()
-                if (g != Grade.AGAIN) finished++
+                queue = queue.drop(1) + if (again) listOf(key) else emptyList()
+                if (!again) finished++
                 revealed = false
                 round++
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("남은 카드 ${queue.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                // 복습·새 단어 카드에서도 바로 단어장에 넣기(별표)
-                if (Keys.kind(key) == ItemKind.VOCAB || Keys.kind(key) == ItemKind.KANJI) StarButton(app, key)
-            }
+            // 단어장 별표는 단어 오른쪽에
+            val star: @Composable () -> Unit = { StarButton(app, key) }
             when (Keys.kind(key)) {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key)!!
@@ -271,13 +269,14 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     val hasPic = remember(key) { WordPics.has(ctx, key) }
                     val say = { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
                     // 그림이 있는 단어는 답을 본 뒤 그림과 글자를 나란히
-                    if (hasPic && (isNew || revealed)) PicWordHead(v.id, v.w, v.r, v.ko, say)
-                    else BigText(v.w, if (isNew || revealed) say else null)
+                    LaunchedEffect(key) { app.voicevox.warm(com.nihongoroad.app.wordSay(v.w, v.r)) }
+                    if (hasPic && (isNew || revealed)) PicWordHead(v.id, v.w, v.r, v.ko, say, star)
+                    else BigText(v.w, if (isNew || revealed) say else null, star)
                     if (isNew || revealed) {
                         LaunchedEffect(key, round) { say() }
                         s.sources[key]?.let { (src, f) -> SourceCard(app, src, f, Brand.Vocab) }
                         VocabBack(app, v, head = !hasPic)
-                        PinnedBottom { GradeButtons(app, key, isNew, ::next) }
+                        PinnedBottom { GradeButtons(app, key, isNew) { next(it, false) } }
                     } else {
                         Text("뜻과 읽기를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         PinnedBottom { PrimaryButton("정답 보기", { revealed = true }, Modifier.fillMaxWidth()) }
@@ -285,10 +284,10 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                 }
                 ItemKind.KANJI -> {
                     val k = content.kanji(key)!!
-                    BigText(k.k)
+                    BigText(k.k, trailing = star)
                     if (isNew || revealed) {
                         KanjiBack(app, k)
-                        PinnedBottom { GradeButtons(app, key, isNew, ::next) }
+                        PinnedBottom { GradeButtons(app, key, isNew) { next(it, false) } }
                     } else {
                         Text("음독·훈독과 이 한자가 들어간 단어를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         PinnedBottom { PrimaryButton("정답 보기", { revealed = true }, Modifier.fillMaxWidth()) }
@@ -310,31 +309,14 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
 
 @Composable
 private fun GradeButtons(app: AppState, key: String, isNew: Boolean, onGrade: (Grade) -> Unit) {
-    if (isNew) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TonalButton("한 번 더", { onGrade(Grade.AGAIN) }, Modifier.weight(1f), color = Brand.Wrong)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (isNew) {
             PrimaryButton("외웠어요", { onGrade(Grade.GOOD) }, Modifier.weight(1f))
             TonalButton("이미 알아요", { onGrade(Grade.EASY) }, Modifier.weight(1f), color = Brand.Right)
-        }
-        return
-    }
-    val base = app.card(key) ?: Card(key)
-    val t = app.today()
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(Grade.AGAIN to "다시", Grade.HARD to "어려움", Grade.GOOD to "알맞음", Grade.EASY to "쉬움").forEach { (g, label) ->
-            val days = Srs.review(base, g, t).interval
-            // 알맞음은 남색으로 꽉 채우고, 나머지는 연한 바탕에 그 색 글씨
-            val color = when (g) { Grade.AGAIN -> Brand.Wrong; Grade.HARD -> Brand.Grammar; Grade.GOOD -> Brand.Navy; Grade.EASY -> Brand.Right }
-            val filled = g == Grade.GOOD
-            Column(
-                Modifier.weight(1f).height(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                    .background(if (filled) color else color.copy(alpha = 0.11f)).clickable { onGrade(g) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (filled) Color.White else color)
-                Text(intervalLabel(days), fontSize = 11.sp, color = if (filled) Color.White.copy(alpha = 0.85f) else color)
-            }
+        } else {
+            // 까먹었으면 다음 날 다시, 알고 있으면 복습 간격이 점점 길어짐
+            TonalButton("까먹었어요", { onGrade(Grade.AGAIN) }, Modifier.weight(1f), color = Brand.Wrong)
+            PrimaryButton("알고 있어요", { onGrade(Grade.GOOD) }, Modifier.weight(1f))
         }
     }
 }

@@ -48,7 +48,7 @@ class SrsTest {
     @Test fun againResets() {
         var c = Card("k", reps = 5, interval = 20, ease = 2.5)
         c = Srs.review(c, Grade.AGAIN, 50)
-        assertEquals(0, c.interval); assertEquals(50, c.due); assertEquals(1, c.lapses)
+        assertEquals(1, c.interval); assertEquals(51, c.due); assertEquals(1, c.lapses)
         assertEquals(2.3, c.ease, 1e-9)
     }
 

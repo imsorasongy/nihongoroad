@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,9 @@ fun WordPopup(app: AppState, hit: WordFinder.Hit, onClose: () -> Unit) {
     val key = v?.id ?: k?.id
     val v0 = app.version
     var added by remember { mutableStateOf(false) }
+    val say = if (reading.isNotBlank() && k == null) com.nihongoroad.app.wordSay(word, reading) else word
+    // 팝업이 열리자마자 이 단어 소리부터 만들어 둠(스피커를 누르면 바로 나오게)
+    LaunchedEffect(say) { app.voicevox.warm(say) }
     Dialog(onDismissRequest = onClose) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(p.card).padding(20.dp),
@@ -113,7 +117,7 @@ fun WordPopup(app: AppState, hit: WordFinder.Hit, onClose: () -> Unit) {
                     Text(word, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = p.ink)
                     if (reading.isNotBlank() && reading != word) Text(reading, fontSize = 15.sp, color = p.sub, modifier = Modifier.padding(bottom = 5.dp))
                 }
-                SpeakerIcon({ app.tts.speak(if (reading.isNotBlank() && k == null) com.nihongoroad.app.wordSay(word, reading) else word) }, 40.dp)
+                SpeakerIcon({ app.tts.speak(say) }, 40.dp)
             }
             Text(meaning, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
             val tags = listOfNotNull(
@@ -136,9 +140,13 @@ fun WordPopup(app: AppState, hit: WordFinder.Hit, onClose: () -> Unit) {
                     if (key != null) app.addToReview(key) else app.addMyWord(word, reading, meaning)
                     added = true
                 }
-                if (key != null) {
-                    val on = app.isStarred(key)
-                    PillButton(if (on) "★ 단어장" else "☆ 단어장", Color(0xFFB7860B)) { app.toggleStar(key) }
+                // 앱 단어 목록에 없는 단어도 내 단어로 만들어 단어장에 넣음
+                var mine by remember(word) { mutableStateOf<String?>(null) }
+                val sk = key ?: mine ?: app.myWords.firstOrNull { it.w == word.trim() }?.id
+                val on = sk != null && app.isStarred(sk)
+                PillButton(if (on) "★ 단어장" else "☆ 단어장", Color(0xFFB7860B)) {
+                    val id = sk ?: app.addMyWord(word, reading, meaning).also { mine = it }
+                    app.toggleStar(id)
                 }
             }
         }
