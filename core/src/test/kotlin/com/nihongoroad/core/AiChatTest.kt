@@ -74,4 +74,16 @@ class AiChatTest {
         val p = AiChat.systemPrompt(Level.N4, AiChat.topics[1])
         assertTrue(p.contains("N4") && p.contains("週末のこと") && p.contains(AiChat.START))
     }
+
+    @Test
+    fun streamingPiecesAndEarlyJa() {
+        // Claude 조각
+        assertEquals("{\"heard\":\"\",\"ja", AiChat.streamDelta("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"heard\":\"\",\"ja"}}"""))
+        // OpenAI(Gemini) 조각
+        assertEquals("こん", AiChat.streamDelta("""{"choices":[{"index":0,"delta":{"content":"こん"}}]}"""))
+        assertNull(AiChat.streamDelta("""{"type":"ping"}"""))
+        // ja가 끝까지 와야 꺼냄
+        assertNull(AiChat.earlyJa("""{"heard":"はい","ja":"いいですね。週末は"""))
+        assertEquals("いいですね。\"雨\"でした。", AiChat.earlyJa("""{"heard":"はい","ja":"いいですね。\"雨\"でした。","kana":"い"""))
+    }
 }

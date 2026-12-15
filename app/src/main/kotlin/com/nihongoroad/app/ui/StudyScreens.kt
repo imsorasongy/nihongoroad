@@ -127,7 +127,7 @@ fun MiniTestSession(app: AppState, onClose: () -> Unit) {
     var wrong by remember { mutableStateOf(listOf<Question>()) }
     SessionScaffold(
         app, "미니테스트", i.toFloat() / qs.size.coerceAtLeast(1), onClose,
-        accent = Brand.Navy, count = if (i < qs.size) "${i + 1}/${qs.size}" else null,
+        accent = Brand.Navy,
     ) {
         val q = qs.getOrNull(i)
         if (qs.isEmpty()) {
@@ -204,7 +204,6 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     SessionScaffold(
         app, if (drilling) "${s.title} 다지기" else s.title,
         if (drilling) di.toFloat() / dq!!.size else finished.toFloat() / total, onClose, accent = accent,
-        count = if (drilling) "${di + 1}/${dq!!.size}" else "${finished.coerceAtMost(total)}/$total",
     ) {
         val ctxDrill = androidx.compose.ui.platform.LocalContext.current
         val key = queue.firstOrNull()
@@ -352,7 +351,8 @@ fun GrammarSession(
     Prefetch(app, ids) { items.flatMap { speakTextsOf(it) }.map { it to null } }
     val rnd = remember { Random(System.nanoTime()) }
     var gi by remember { mutableIntStateOf(0) }
-    var step by remember { mutableIntStateOf(0) } // 0 = 설명, 1.. = 연습 문제
+    var step by remember { mutableIntStateOf(0) } // 0 = 설명·예문, 1.. = 연습 문제
+    var page by remember { mutableIntStateOf(0) } // 0 = 설명, 1.. = 예문 하나씩
     var right by remember { mutableIntStateOf(0) }
     val total = items.size.coerceAtLeast(1)
 
@@ -362,10 +362,28 @@ fun GrammarSession(
             LaunchedEffect(Unit) { dayStep?.let { app.markStep(it) } }
             DoneView("문법", listOf("${items.size}개를 익혔어요. 내일부터 복습에 나와요."), onClose)
         } else if (step == 0) {
-            Text("${gi + 1} / ${items.size}", style = MaterialTheme.typography.labelMedium)
-            sources[g.id]?.let { (src, f) -> SourceCard(app, src, f, Brand.Grammar) }
-            GrammarLesson(app, g)
-            PinnedBottom { PrimaryButton(if (g.q.isEmpty()) "다음" else "연습 문제 풀기", { step = 1 }, Modifier.fillMaxWidth(), color = Brand.Grammar) }
+            // 한 쪽씩: 설명 → 예문 하나씩 → 연습 문제
+            val last = g.ex.size
+            val pg = page.coerceIn(0, last)
+            if (pg == 0) {
+                sources[g.id]?.let { (src, f) -> SourceCard(app, src, f, Brand.Grammar) }
+                GrammarExplain(app, g)
+            } else {
+                Text(g.p, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Brand.Grammar)
+                val e = g.ex[pg - 1]
+                LaunchedEffect(g.id, pg) { app.tts.speak(e.jp) }
+                GrammarExample(app, e, big = true)
+            }
+            PinnedBottom {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pg > 0) PrimaryButton("이전", { app.tts.stop(); page = pg - 1 }, Modifier.weight(1f), color = Brand.Navy)
+                    PrimaryButton(
+                        when { pg < last -> if (pg == 0) "예문 보기" else "다음 예문"; g.q.isEmpty() -> "다음"; else -> "연습 문제 풀기" },
+                        { app.tts.stop(); if (pg < last) page = pg + 1 else { step = 1; page = 0 } },
+                        Modifier.weight(2f), color = Brand.Grammar,
+                    )
+                }
+            }
         } else {
             val drill = g.q.getOrNull(step - 1)
             if (drill == null) {
@@ -380,7 +398,7 @@ fun GrammarSession(
                 }
             } else {
                 val q = remember(g.id, step) { QuestionFactory.grammar(g, drill, rnd) }
-                Text("${g.p} · 연습 ${step}/${g.q.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(g.p, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 QuestionView(app, q) { ok ->
                     if (ok) right++
                     step++
@@ -399,7 +417,7 @@ fun ListeningSession(app: AppState, n: Int, onClose: () -> Unit) {
     var right by remember { mutableIntStateOf(0) }
     SessionScaffold(
         app, "듣기", i.toFloat() / qs.size.coerceAtLeast(1), onClose,
-        accent = Brand.Listen, count = if (i < qs.size) "${i + 1}/${qs.size}" else null,
+        accent = Brand.Listen,
     ) {
         val q = qs.getOrNull(i)
         if (q == null) {
@@ -442,7 +460,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
 
     SessionScaffold(
         app, "말하기", i.toFloat() / items.size.coerceAtLeast(1), onClose,
-        accent = Brand.Speak, count = if (i < items.size) "${i + 1}/${items.size}" else null,
+        accent = Brand.Speak,
     ) {
         val item: SpeakItem? = items.getOrNull(i)
         if (item == null) {

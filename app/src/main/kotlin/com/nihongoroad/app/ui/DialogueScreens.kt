@@ -300,7 +300,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
                 if (line == null) {
                     LaunchedEffect(Unit) { step = qn + 3 }
                 } else {
-                    Text("${d.sp[role].ko} 역할 · ${li + 1} / ${d.ln.size}줄", fontSize = 12.5.sp, color = pal.sub)
+                    Text("${d.sp[role].ko} 역할", fontSize = 12.5.sp, color = pal.sub)
                     val faces = rememberFaces(app, d)
                     DialogueStage(app, d, role, if (line.s != role) (if (app.tts.speaking) line.s else null) else role)
                     // 지난 줄

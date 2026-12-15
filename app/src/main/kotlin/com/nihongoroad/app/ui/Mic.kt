@@ -134,6 +134,7 @@ fun rememberMic(prompt: String, continuous: Boolean = false, onResult: (List<Str
     }
     /** 길게 듣기를 끝내고 들린 말을 넘김. */
     fun deliver() {
+        com.nihongoroad.app.Lat.mark("인식 결과")
         if (!hold.holding && !hold.finishing) return
         hold.holding = false
         hold.finishing = false
@@ -177,9 +178,10 @@ fun rememberMic(prompt: String, continuous: Boolean = false, onResult: (List<Str
                 // ■: 지금 말하던 것까지 받고 끝냄. 결과가 안 오면 잠시 뒤 지금까지 들린 것으로 끝냄.
                 hold.holding = false
                 hold.finishing = true
-                // 말하던 마지막 부분까지 결과로 받으려고 cancel이 아니라 stopListening. 1.5초 안에 안 오면 중간 결과로 끝냄.
+                com.nihongoroad.app.Lat.start("■ 누름")
+                // 말하던 마지막 부분까지 결과로 받으려고 cancel이 아니라 stopListening. 0.7초 안에 안 오면 중간 결과로 끝냄.
                 recognizer?.stopListening()
-                main.postDelayed({ if (hold.finishing) { append(mic.partial); deliver() } }, 1500)
+                main.postDelayed({ if (hold.finishing) { append(mic.partial); deliver() } }, 700)
             }
             mic.listening -> recognizer?.stopListening()
             recognizer == null -> openDialog()

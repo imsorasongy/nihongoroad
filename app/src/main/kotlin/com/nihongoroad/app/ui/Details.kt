@@ -185,15 +185,31 @@ fun GrammarLesson(app: AppState, g: Grammar) {
     Text(g.exp, lineHeight = 24.sp)
     HorizontalDivider()
     Text("예문", fontWeight = FontWeight.Bold)
-    g.ex.forEach { e ->
-        InfoCard {
-            Text(e.jp, fontSize = 18.sp)
-            if (e.kana.isNotBlank() && e.kana != e.jp) {
-                Text(e.kana, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(e.ko)
-            SpeakButton(app, e.jp)
+    g.ex.forEach { e -> GrammarExample(app, e) }
+}
+
+/** 문법 설명만(예문 빼고). 한 쪽씩 넘기는 문법 공부의 첫 쪽. */
+@Composable
+fun GrammarExplain(app: AppState, g: Grammar) {
+    Prefetch(app, g.id) { speakTextsOf(g).map { it to null } }
+    Text(g.p, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Text(g.ko, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    if (g.form.isNotBlank()) InfoCard { Text("접속", fontWeight = FontWeight.Bold); Text(g.form) }
+    Text(g.exp, lineHeight = 24.sp)
+}
+
+/** 예문 하나: 문장 옆에 스피커. big이면 한 쪽에 크게. */
+@Composable
+fun GrammarExample(app: AppState, e: com.nihongoroad.core.Example, big: Boolean = false) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(e.jp, fontSize = if (big) 24.sp else 18.sp, lineHeight = if (big) 34.sp else 26.sp, modifier = Modifier.weight(1f))
+            SpeakerIcon({ app.tts.speak(e.jp) }, if (big) 40.dp else 34.dp)
         }
+        if (e.kana.isNotBlank() && e.kana != e.jp) {
+            Text(e.kana, style = if (big) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(e.ko, fontSize = if (big) 17.sp else 14.sp)
     }
 }
 
@@ -215,7 +231,6 @@ fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(r.t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-        if (pages.size > 1) Text("${page + 1} / ${pages.size}쪽", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Brand.Read)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PillButton(if (app.tts.speaking) "■ 멈추기" else "▶ 이 쪽 듣기", Brand.Navy) {

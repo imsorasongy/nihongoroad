@@ -220,7 +220,7 @@ fun DetailScreen(app: AppState, d: Detail, onClose: () -> Unit) {
         }.map { it to null }
     }
     androidx.compose.foundation.pager.HorizontalPager(pager, key = { it }) { i ->
-        DetailPage(app, items[i], onClose, "${i + 1} / ${items.size}")
+        DetailPage(app, items[i], onClose, null)
     }
 }
 

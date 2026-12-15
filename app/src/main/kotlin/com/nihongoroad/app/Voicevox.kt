@@ -120,7 +120,7 @@ class Voicevox(private val context: Context, private val tts: Tts) {
     }
 
     /** 한 사람(기본은 리나)이 읽음. speed: 1.0이 보통, 0.7이면 느리게. */
-    fun speak(text: String, speed: Float = 1f, voice: VoiceSpec? = null): Boolean = speakLines(listOf(text to voice), 0, speed, lines = false)
+    fun speak(text: String, speed: Float = 1f, voice: VoiceSpec? = null, quick: Boolean = false): Boolean = speakLines(listOf(text to voice), 0, speed, lines = false, quick = quick)
 
     /**
      * 여러 줄을 사람마다 다른 목소리로 이어서 읽음. 문장마다 나눠서, 앞 문장을 읽는 동안 다음 문장을 만듦.
@@ -129,13 +129,13 @@ class Voicevox(private val context: Context, private val tts: Tts) {
      * 미리 만든 팩이나 저장해 둔 소리가 있으면 그것을, 없으면 폰에서 만듦. 속도는 재생할 때 바꿈.
      * 맡아서 읽으면 true, 목소리가 준비 안 됐고 팩에도 없으면 false(폰 TTS가 대신 읽음).
      */
-    fun speakLines(items: List<Pair<String, VoiceSpec?>>, first: Int, speed: Float, lines: Boolean = true): Boolean {
+    fun speakLines(items: List<Pair<String, VoiceSpec?>>, first: Int, speed: Float, lines: Boolean = true, quick: Boolean = false): Boolean {
         val s = synth
         data class Part(val line: Int, val text: String, val style: Int, val gap: Boolean)
         val parts = ArrayList<Part>()
         for (i in first until items.size) {
             val (text, spec) = items[i]
-            partsOf(text).forEachIndexed { j, p -> parts += Part(if (lines) i else -1, p, styleOf(spec), j == 0 && parts.isNotEmpty()) }
+            partsOf(text, quick && i == first).forEachIndexed { j, p -> parts += Part(if (lines) i else -1, p, styleOf(spec), j == 0 && parts.isNotEmpty()) }
         }
         if (parts.isEmpty()) return false
         if (s == null && parts.any { found(it.style, it.text) == null }) return false
@@ -185,8 +185,16 @@ class Voicevox(private val context: Context, private val tts: Tts) {
      * 읽을 단위로 나눔: 문단(줄 바꿈)마다 통째로 한 번에 만듦(문장마다 따로 만들면 억양이 매번 끊겨 툭툭 끊기게 들림).
      * 아주 긴 문단만 문장 경계에서 CHUNK 글자쯤으로 나눔(첫 소리가 너무 늦지 않게).
      */
-    private fun partsOf(text: String): List<String> {
+    private fun partsOf(text: String, quick: Boolean = false): List<String> {
         val out = ArrayList<String>()
+        // quick: 첫 문장만 따로 먼저 만들어 빨리 말하기 시작(대화할 때)
+        if (quick) {
+            val t = text.trim()
+            val cut = Regex("[。！？!?]").find(t)?.range?.last
+            if (cut != null && cut < t.length - 1) {
+                return listOf(t.substring(0, cut + 1).trim()) + partsOf(t.substring(cut + 1))
+            }
+        }
         for (para in text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }) {
             val ss = para.split(Regex("(?<=[。！？!?])")).map { it.trim() }.filter { it.isNotEmpty() }
             var cur = ""
@@ -290,6 +298,7 @@ class Voicevox(private val context: Context, private val tts: Tts) {
     private suspend fun play(text: String, mp: MediaPlayer, line: Int = -1) {
         player = mp
         try {
+            Lat.mark("소리 시작(만드는 데 ${lastMs}ms)")
             tts.externalStart(text, line)
             val done = Job()
             mp.setOnCompletionListener { done.complete() }

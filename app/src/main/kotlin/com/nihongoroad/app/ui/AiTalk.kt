@@ -158,7 +158,8 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     fun speak(text: String, slow: Boolean = false) {
         val r = app.tts.rate
         if (app.rinaVoicevox && app.voicevox.state == com.nihongoroad.app.Voicevox.State.READY) {
-            app.voicevox.speak(text, if (slow) r * 0.7f else r)
+            // 첫 문장을 따로 먼저 만들어 바로 말하기 시작(나머지는 말하는 동안 만듦)
+            app.voicevox.speak(text, if (slow) r * 0.7f else r, quick = true)
             return
         }
         if (slow) app.tts.rate = r * 0.7f
@@ -172,7 +173,22 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
         scope.launch {
             try {
                 val h = history.toList()
-                val raw = if (phone) com.nihongoroad.app.PhoneAi.send(system, h) else withContext(Dispatchers.IO) { AiChat.send(cfg, system, h) }
+                com.nihongoroad.app.Lat.mark("AI에 보냄")
+                // 일본어 대사가 다 오면 나머지(읽는 법·뜻·힌트)를 기다리지 않고 바로 말함
+                var early: String? = null
+                val raw = if (phone) com.nihongoroad.app.PhoneAi.send(system, h) else withContext(Dispatchers.IO) {
+                    AiChat.send(cfg, system, h) { partial ->
+                        if (early == null) {
+                            if (com.nihongoroad.app.Lat.first) com.nihongoroad.app.Lat.mark("AI 첫 글자")
+                            AiChat.earlyJa(partial)?.let { ja ->
+                                early = ja
+                                com.nihongoroad.app.Lat.mark("일본어 대사 도착")
+                                scope.launch { speak(ja) }
+                            }
+                        }
+                    }
+                }
+                com.nihongoroad.app.Lat.mark("AI 대답 다 받음")
                 val turn = if (phone) AiChat.parsePhone(raw) else AiChat.parseTurn(raw)
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
@@ -180,7 +196,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                 if (turn.kana.isNotBlank()) app.tts.readings[turn.ja.trim()] = turn.kana
                 lines += Line.Rina(turn)
                 peek = 0
-                speak(turn.ja)
+                if (early == null || early != turn.ja.trim()) speak(turn.ja)
                 // AI가 일찍 끝내자고 해도 정한 횟수까지는 계속함
                 if (lines.count { it is Line.Rina } >= AiChat.TURNS) finished = true
             } catch (e: AiError) {
@@ -197,6 +213,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     fun send(text: String, candidates: List<String> = emptyList()) {
         val s = text.trim()
         if (s.isEmpty() || loading || finished) return
+        com.nihongoroad.app.Lat.startIfStale("글로 보냄")
         app.tts.stop()
         history += ChatMsg(true, AiChat.userMessage(listOf(s) + candidates))
         lines += Line.Me(s)

@@ -197,8 +197,9 @@ Reply with one JSON object only, no code fences, no other text:
     /** Opus·Sonnet은 거절당하면 서버에서 다른 모델로 넘겨 다시 해 보게 함. Haiku에는 없는 기능. */
     private fun wantsFallback(model: String) = model.startsWith("claude-opus-5") || model.startsWith("claude-sonnet-5-5") || model.startsWith("claude-fable")
 
-    fun claudeBody(model: String, system: String, history: List<ChatMsg>): String = buildJsonObject {
+    fun claudeBody(model: String, system: String, history: List<ChatMsg>, stream: Boolean = false): String = buildJsonObject {
         put("model", model)
+        if (stream) put("stream", true)
         put("max_tokens", 1024)
         put("system", system)
         put("messages", messages(history))
@@ -216,8 +217,9 @@ Reply with one JSON object only, no code fences, no other text:
         if (wantsFallback(model)) put("fallbacks", "default")
     }.toString()
 
-    fun openAiBody(model: String, system: String, history: List<ChatMsg>, reasoning: String? = null): String = buildJsonObject {
+    fun openAiBody(model: String, system: String, history: List<ChatMsg>, reasoning: String? = null, stream: Boolean = false): String = buildJsonObject {
         put("model", model)
+        if (stream) put("stream", true)
         if (reasoning != null) put("reasoning_effort", reasoning)
         put("messages", buildJsonArray {
             add(buildJsonObject { put("role", "system"); put("content", system) })
@@ -279,13 +281,18 @@ Reply with one JSON object only, no code fences, no other text:
     // ---------- 보내기(네트워크) ----------
 
     /** 대화를 보내고 성리나의 대답(AI가 보낸 글)을 받음. 화면 스레드에서 부르면 안 됨. */
-    fun send(cfg: AiConfig, system: String, history: List<ChatMsg>): String = when (cfg.provider) {
-        AiProvider.PHONE -> throw AiError("폰 AI는 앱에서 보내요.")
-        AiProvider.CLAUDE -> parseClaude(
+    fun send(cfg: AiConfig, system: String, history: List<ChatMsg>, onPartial: ((String) -> Unit)? = null): String = when {
+        cfg.provider == AiProvider.PHONE -> throw AiError("폰 AI는 앱에서 보내요.")
+        // 조각조각 받기: 일본어 대사("ja")가 다 오면 나머지를 기다리지 않고 바로 말하게
+        cfg.provider == AiProvider.CLAUDE && onPartial != null -> httpStream(
+            "${cfg.base.trimEnd('/')}/v1/messages", claudeHeaders(cfg) + if (wantsFallback(cfg.model)) mapOf("anthropic-beta" to "server-side-fallback-2026-07-01") else emptyMap(),
+            claudeBody(cfg.model, system, history, stream = true), cfg.provider, onPartial,
+        )
+        cfg.provider == AiProvider.GEMINI -> sendGemini(cfg, system, history, onPartial)
+        cfg.provider == AiProvider.CLAUDE -> parseClaude(
             http("${cfg.base.trimEnd('/')}/v1/messages", claudeHeaders(cfg) + if (wantsFallback(cfg.model)) mapOf("anthropic-beta" to "server-side-fallback-2026-07-01") else emptyMap(),
                 claudeBody(cfg.model, system, history), cfg.provider),
         )
-        AiProvider.GEMINI -> sendGemini(cfg, system, history)
         else -> parseOpenAi(
             http("${cfg.base.trimEnd('/')}/chat/completions", mapOf("Authorization" to "Bearer ${cfg.key.trim()}"), openAiBody(cfg.model, system, history), cfg.provider),
         )
@@ -298,7 +305,7 @@ Reply with one JSON object only, no code fences, no other text:
      * Gemini: 답하기 전 생각하는 단계를 끄거나 줄여서 빨리 답하게 함.
      * 모델마다 받는 값이 달라서("none"은 2.5, "minimal"은 3 계열) 거절되면 다음 값으로, 다 안 되면 설정 없이 보냄.
      */
-    private fun sendGemini(cfg: AiConfig, system: String, history: List<ChatMsg>): String {
+    private fun sendGemini(cfg: AiConfig, system: String, history: List<ChatMsg>, onPartial: ((String) -> Unit)? = null): String {
         val url = "${cfg.base.trimEnd('/')}/chat/completions"
         val auth = mapOf("Authorization" to "Bearer ${cfg.key.trim()}")
         val known = geminiReasoning[cfg.model]
@@ -306,7 +313,8 @@ Reply with one JSON object only, no code fences, no other text:
         var last: AiError? = null
         for (r in tries) {
             try {
-                val out = parseOpenAi(http(url, auth, openAiBody(cfg.model, system, history, r), cfg.provider))
+                val out = if (onPartial != null) httpStream(url, auth, openAiBody(cfg.model, system, history, r, stream = true), cfg.provider, onPartial)
+                else parseOpenAi(http(url, auth, openAiBody(cfg.model, system, history, r), cfg.provider))
                 geminiReasoning[cfg.model] = r ?: "-"
                 return out
             } catch (e: AiError) {
@@ -368,6 +376,83 @@ Reply with one JSON object only, no code fences, no other text:
         } finally {
             c.disconnect()
         }
+    }
+
+    /**
+     * 조각조각 받기(SSE). 받은 글을 이어 붙이며 onPartial로 알려 주고, 다 받으면 전체 글을 돌려줌.
+     * Claude(content_block_delta)와 OpenAI 방식(choices[0].delta.content) 모두 읽음.
+     */
+    private fun httpStream(url: String, headers: Map<String, String>, body: String, provider: AiProvider, onPartial: (String) -> Unit): String {
+        val c = try {
+            URL(url).openConnection() as HttpURLConnection
+        } catch (e: Exception) {
+            throw AiError("주소가 잘못됐어요: $url")
+        }
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 90_000
+            c.requestMethod = "POST"
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.doOutput = true
+            c.setRequestProperty("content-type", "application/json")
+            c.setRequestProperty("accept", "text/event-stream")
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val text = c.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw AiError(errorMessage(provider, code, text), code, text)
+            }
+            val sb = StringBuilder()
+            var refused = false
+            c.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+                    val delta = streamDelta(data) ?: continue
+                    if (delta == REFUSED) { refused = true; continue }
+                    if (delta.isEmpty()) continue
+                    sb.append(delta)
+                    onPartial(sb.toString())
+                }
+            }
+            if (refused && sb.isBlank()) throw AiError("이 말에는 대답할 수 없대요. 다른 말로 해 보세요.")
+            if (sb.isBlank()) throw AiError("대답이 비어 있어요. 다시 보내 보세요.")
+            return sb.toString()
+        } catch (e: AiError) {
+            throw e
+        } catch (e: IOException) {
+            throw AiError("인터넷에 연결할 수 없어요. 연결을 확인해 주세요.")
+        } catch (e: Exception) {
+            throw AiError("대답을 읽지 못했어요. 다시 보내 보세요.")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private const val REFUSED = "\u0000refused"
+
+    /** SSE 한 줄에서 새로 온 글 조각. 글이 아닌 줄이면 null. */
+    fun streamDelta(data: String): String? {
+        val o = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return null
+        (o["delta"] as? JsonObject)?.let { d ->
+            (d["text"] as? JsonPrimitive)?.contentOrNull?.let { return it }
+            if ((d["stop_reason"] as? JsonPrimitive)?.contentOrNull == "refusal") return REFUSED
+        }
+        val ch = (o["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+        val d = ch["delta"] as? JsonObject
+        return when (val content = d?.get("content")) {
+            is JsonPrimitive -> content.contentOrNull
+            is JsonArray -> content.joinToString("") { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull.orEmpty() }
+            else -> if ((ch["finish_reason"] as? JsonPrimitive)?.contentOrNull == "content_filter") REFUSED else null
+        }
+    }
+
+    /** 받는 중인 글에서 "ja"(일본어 대사)가 끝까지 왔으면 그 값. 아직이면 null. */
+    fun earlyJa(partial: String): String? {
+        val m = Regex("\"ja\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")").find(partial) ?: return null
+        return runCatching { (json.parseToJsonElement(m.groupValues[1]) as JsonPrimitive).content.trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
