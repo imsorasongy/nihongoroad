@@ -68,7 +68,8 @@ fun SourceCard(app: AppState, src: SourceLine, f: String, color: Color) {
 
 /** 하루 단계마다 열 학습 화면. 할 것이 없으면 null(그 단계는 마친 것으로 침). */
 object DayPlanUi {
-    fun wordLimit(minutes: Int) = (minutes / 4).coerceIn(8, 25)
+    // 하루 새 단어 수는 고정(공부 시간 설정은 없앰)
+    fun wordLimit(@Suppress("UNUSED_PARAMETER") minutes: Int) = 15
 
     fun session(app: AppState, content: Content, pack: DayPack, step: DayStep, progress: Progress, reviews: List<String>): Session? = when (step) {
         DayStep.REVIEW -> reviews.takeIf { it.isNotEmpty() }?.let { Session.Cards("복습", it, DayStep.REVIEW) }

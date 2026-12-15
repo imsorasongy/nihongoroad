@@ -167,12 +167,13 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                     Text(ja, fontSize = 13.sp, color = Color(0xFF1F2230), fontWeight = FontWeight.SemiBold)
                     Text(ko, fontSize = 12.sp, color = Color(0xFF6B6F80))
                 }
-                val ratio = (studiedMin.toFloat() / settings.minutes).coerceIn(0f, 1f)
+                // 하루 코스 중 끝낸 단계만큼 채움
+                val ratio = (doneCount.toFloat() / DayStep.core.size).coerceIn(0f, 1f)
                 Box(Modifier.padding(top = 2.dp).fillMaxWidth(0.9f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.18f))) {
                     Box(Modifier.fillMaxWidth(ratio).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(Brand.Lantern, Brand.Sakura))))
                 }
                 Text(
-                    "${studiedMin} / ${settings.minutes}분" + if (!allDone) " · ${DayStep.core.size - doneCount}단계 남음" else "",
+                    "오늘 ${studiedMin}분" + if (!allDone) " · ${DayStep.core.size - doneCount}단계 남음" else " · 다 했어요",
                     fontSize = 12.sp, color = p.sub, maxLines = 1,
                 )
             }

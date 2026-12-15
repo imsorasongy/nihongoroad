@@ -44,10 +44,10 @@ val levelInfo = mapOf(
     Level.N1 to "논설, 추상적인 글, 빠른 회화까지 다루는 최상위 단계",
 )
 
-/** 처음 실행: 하루 공부 시간을 고르고 레벨 테스트로 시작 레벨을 정함. */
+/** 처음 실행: 레벨 테스트로 시작 레벨을 정함. */
 @Composable
 fun OnboardingFlow(app: AppState) {
-    var minutes by rememberSaveable { mutableIntStateOf(app.settings.minutes) }
+    val minutes = app.settings.minutes
     var testing by rememberSaveable { mutableStateOf(false) }
     var intro by rememberSaveable { mutableStateOf(true) }
     if (intro) {
@@ -65,10 +65,6 @@ fun OnboardingFlow(app: AppState) {
         Spacer(Modifier.height(16.dp))
         Text("니혼고 로드", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         Text("N5부터 N1까지, 하루 계획대로 단어·한자·문법·듣기·말하기·독해를 공부해요.")
-        Text("하루에 얼마나 공부할까요?", style = MaterialTheme.typography.titleMedium)
-        MinuteChips(minutes) { minutes = it }
-        Text("나중에 설정에서 바꿀 수 있어요.", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(8.dp))
         Text("시작 레벨 정하기", style = MaterialTheme.typography.titleMedium)
         Text("레벨 테스트는 N5부터 차례로 단어 뜻, 한자 읽기, 문법 문제를 내요. 레벨마다 8문제이고, 6개 이상 맞히면 다음 레벨로 넘어가요. 모르는 문제는 '모르겠어요'를 눌러 주세요. 5~15분쯤 걸려요.")
         PrimaryButton("레벨 테스트 보기", { testing = true }, Modifier.fillMaxWidth())

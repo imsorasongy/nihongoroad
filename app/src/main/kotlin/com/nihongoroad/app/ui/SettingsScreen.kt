@@ -67,12 +67,6 @@ fun SettingsScreen(app: AppState, pad: PaddingValues) {
         Text("설정", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
 
         SurfaceCard {
-            Text("하루 공부 시간", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
-            val labels = minuteChoices.map { m -> if (m < 60) "${m}분" else if (m % 60 == 0) "${m / 60}시간" else "${m / 60}시간 반" }
-            SegmentRow(labels, minuteChoices.indexOf(s.minutes), { app.updateSettings(s.copy(minutes = minuteChoices[it])) })
-        }
-
-        SurfaceCard {
             Text("학습 레벨", fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = p.ink)
             SegmentRow(Level.entries.map { it.label }, s.level.ordinal, { app.updateSettings(s.copy(level = Level.entries[it])) })
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {

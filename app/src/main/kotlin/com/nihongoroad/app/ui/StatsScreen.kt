@@ -71,8 +71,7 @@ fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}
     val levels = remember(v) { Level.entries.map { Stats.level(content, progress, it) } }
     val minutesOn = { day: Long -> (logs[day]?.get(AppState.LOG_SECONDS) ?: 0) / 60 }
     val mins = (0..13).map { i -> minutesOn(today - 13 + i) }
-    val goal = app.settings.minutes
-    val maxMin = (mins.maxOrNull() ?: 0).coerceAtLeast(goal)
+    val maxMin = (mins.maxOrNull() ?: 0).coerceAtLeast(30)
 
     Column(
         Modifier.fillMaxSize().nightBg().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
