@@ -26,8 +26,8 @@ data class DayFile(val level: String, val days: List<DayPack>)
 
 /** 하루 학습 순서. EXTRA(추가 단어)는 골라서 하는 것이라 하루 마치기에 안 셈. */
 enum class DayStep(val label: String) {
-    REVIEW("복습"), DIALOGUE("대화"), READING("독해"), GRAMMAR("문법"),
-    WORDS("단어"), SPEAK("말하기"), REREAD("다시 읽기"), EXTRA("추가 단어");
+    REVIEW("복습"), DIALOGUE("대화"), GRAMMAR("문법"), SPEAK("말하기"),
+    READING("독해"), WORDS("단어"), REREAD("다시 읽기"), EXTRA("추가 단어");
 
     companion object {
         val core = entries.filter { it != EXTRA }

@@ -336,7 +336,6 @@ private fun StepTile(st: DayStep, done: Boolean, now: Boolean, p: HomePalette, m
             Modifier.align(Alignment.TopEnd).padding(5.dp).size(17.dp).clip(CircleShape).background(Brand.Right),
             contentAlignment = Alignment.Center,
         ) { Text("✓", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFF0B2A1A)) }
-        if (st == DayStep.EXTRA && !done) Text("선택", fontSize = 9.sp, color = p.sub, modifier = Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 4.dp))
     }
 }
 
