@@ -302,6 +302,11 @@ class AppState(private val context: Context) {
         return raw.split(',').mapNotNull { n -> DayStep.entries.firstOrNull { it.name == n } }.toSet()
     }
 
+    /** 리나와 복습 통화에서 쓸 표현과 글. 아직 배운 것이 없으면 null. */
+    fun talkReview(): com.nihongoroad.core.TalkReview? = content?.let { c ->
+        com.nihongoroad.core.TalkReviews.pick(c, c[settings.level].days, dayNo(), stepsDone(), cards, exact = aiConfig.provider == AiProvider.PHONE)
+    }
+
     /** 하루 단계 하나를 마침. 핵심 단계를 다 마치면 그날을 끝낸 날로 기록. */
     fun markStep(step: DayStep) {
         val lv = settings.level

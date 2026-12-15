@@ -62,6 +62,7 @@ import com.nihongoroad.core.AiProvider
 import com.nihongoroad.core.AiTopic
 import com.nihongoroad.core.AiTurn
 import com.nihongoroad.core.ChatMsg
+import com.nihongoroad.core.TalkReview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,18 +80,20 @@ private sealed interface Line {
 @Composable
 fun AiTalkSession(app: AppState, onClose: () -> Unit, onStart: (Session) -> Unit) {
     var topic by remember { mutableStateOf<AiTopic?>(null) }
+    val review = remember(app.version, app.aiConfig.provider) { app.talkReview() }
+    var picked by remember { mutableStateOf<TalkReview?>(null) }
     val t = topic
     if (t == null) {
         SessionScaffold(app, "성리나와 대화", null, onClose, accent = Rina) {
-            AiTopicPicker(app) { topic = it }
+            AiTopicPicker(app, review, { picked = review; topic = AiChat.reviewTopic }) { picked = null; topic = it }
         }
     } else {
-        AiChatView(app, t, onClose, onStart)
+        AiChatView(app, t, picked, onClose, onStart)
     }
 }
 
 @Composable
-private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
+private fun AiTopicPicker(app: AppState, review: TalkReview?, onReview: () -> Unit, onPick: (AiTopic) -> Unit) {
     val pal = palette()
     SurfaceCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -109,11 +112,29 @@ private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
         AiSettingsCard(app)
         return
     }
+    // 오늘(또는 지난번) 배운 표현으로 이야기하기
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.card)
+            .border(2.dp, if (review != null) Rina else pal.track, RoundedCornerShape(18.dp))
+            .clickable(enabled = review != null, onClick = onReview).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            if (review?.today == false) "지난번에 배운 걸로 이야기하기" else "오늘 배운 걸로 이야기하기",
+            fontWeight = FontWeight.Bold, color = pal.ink, fontSize = 16.sp,
+        )
+        if (review == null) {
+            Text("「문법」이나 「단어」를 하나 마치면 여기서 리나와 복습할 수 있어요.", fontSize = 13.sp, color = pal.sub)
+        } else {
+            Text("${review.day}일째 · ${review.title}", fontSize = 13.sp, color = pal.sub)
+            TargetChips(review, emptySet(), dark = true, onTap = null)
+        }
+    }
     OutlinedTextField(
         app.myName, { app.updateMyName(it) }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("리나가 부를 내 이름") }, placeholder = { Text("예: 민수 (비우면 리나가 물어봐요)") },
     )
-    Text("무엇에 대해 이야기할까요?", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
+    Text("다른 이야기 하기", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
     AiChat.topics.chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEach { tp ->
@@ -134,14 +155,35 @@ private fun AiTopicPicker(app: AppState, onPick: (AiTopic) -> Unit) {
     )
 }
 
+/** 써 볼 표현들. 쓴 것은 ✓. onTap이 있으면 눌러서 듣고 뜻을 봄. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onStart: (Session) -> Unit) {
+private fun TargetChips(review: TalkReview, used: Set<Int>, dark: Boolean = false, onTap: ((Int) -> Unit)?) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        review.targets.forEachIndexed { i, t ->
+            val on = i in used
+            Text(
+                // 앞 글자 자리를 늘 남겨 둠(✓가 붙을 때 줄이 바뀌며 리나 화면이 움직이지 않게)
+                (if (on) "✓ " else "· ") + t.label, fontSize = 12.5.sp, maxLines = 1,
+                color = if (on) Color.White else Color.White.copy(alpha = 0.85f),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(9.dp))
+                    .background(if (on) Brand.Right.copy(alpha = 0.85f) else if (dark) Color(0xFF161A38) else Color.White.copy(alpha = 0.12f))
+                    .then(if (onTap != null) Modifier.clickable { onTap(i) } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClose: () -> Unit, onStart: (Session) -> Unit) {
     val scope = rememberCoroutineScope()
     val cfg = remember { app.aiConfig }
     val phone = cfg.provider == AiProvider.PHONE
     val system = remember {
-        if (phone) AiChat.phoneSystemPrompt(app.settings.level, topic, learnerName = app.myName)
-        else AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName)
+        if (phone) AiChat.phoneSystemPrompt(app.settings.level, topic, learnerName = app.myName, review = review)
+        else AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName, review = review)
     }
     val history = remember { mutableStateListOf(ChatMsg(true, AiChat.START)) }
     val lines = remember { mutableStateListOf<Line>() }
@@ -153,6 +195,9 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     var finished by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    // 복습 통화: 내가 쓴 표현 번호(0부터)
+    var used by remember { mutableStateOf(emptySet<Int>()) }
+    var tapped by remember { mutableStateOf<Int?>(null) }
     val rinaTurns = lines.count { it is Line.Rina }
 
     fun speak(text: String, slow: Boolean = false) {
@@ -193,6 +238,11 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
                 if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = turn.heard.ifBlank { last.text }, fix = turn.fix, good = turn.good)
+                if (review != null && last is Line.Me) {
+                    // 단어는 글자로도 확인하고, 문법은 AI가 알려 준 것을 믿음(폰 AI는 알려 주지 않아서 글자로 확인)
+                    used = used + turn.used.map { it - 1 }.filter { it in review.targets.indices } +
+                        review.usedIn(turn.heard.ifBlank { last.text }, grammar = phone)
+                }
                 if (turn.kana.isNotBlank()) app.tts.readings[turn.ja.trim()] = turn.kana
                 lines += Line.Rina(turn)
                 peek = 0
@@ -237,6 +287,10 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
     }
     if (showSummary) {
         SessionScaffold(app, "성리나와 대화", null, onClose, accent = Rina) {
+            if (review != null) SurfaceCard {
+                Text("배운 표현 ${used.size} / ${review.targets.size}개를 써 봤어요", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = palette().ink)
+                TargetChips(review, used, dark = true) { app.tts.speak(review.targets[it].say) }
+            }
             AiSummary(app, lines, peeks, onStart)
             PinnedBottom { PrimaryButton("다 했어요", onClose, Modifier.fillMaxWidth(), color = Rina) }
         }
@@ -274,6 +328,16 @@ private fun AiChatView(app: AppState, topic: AiTopic, onClose: () -> Unit, onSta
                 "자막 " + listOf("끔", "일본어", "일+한")[subtitle], color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = if (subtitle > 0) 0.22f else 0.1f))
                     .clickable { app.updateAiSubtitle((subtitle + 1) % 3) }.padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        // 복습 통화: 써 볼 표현. 누르면 들려주고 뜻을 보여 줌(뜻 자리는 늘 남겨 둠)
+        if (review != null) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TargetChips(review, used) { i -> tapped = i; if (!mic.listening) speak(review.targets[i].say) }
+            val tp = tapped?.let { review.targets[it] }
+            Text(
+                if (tp == null) "이 표현을 써 보세요 · 누르면 뜻과 소리" else "${tp.label}${tp.vocab?.let { "（${it.r}）" }.orEmpty()}  ${tp.ko}",
+                color = Color.White.copy(alpha = if (tp == null) 0.6f else 0.95f), fontSize = 12.5.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
         // 가운데: 성리나 화면. 아래에 지금 하는 말만 자막으로

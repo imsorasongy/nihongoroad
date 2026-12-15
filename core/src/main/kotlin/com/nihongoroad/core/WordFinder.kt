@@ -12,30 +12,13 @@ class WordFinder(private val content: Content) {
         val m = HashMap<String, Vocab>()
         // 쉬운 레벨부터 넣어서 같은 표기면 쉬운 단어가 이김. 원래 모양을 먼저, 활용 줄기는 나중에.
         for (v in content.allVocab) if (ok(v.w)) m.putIfAbsent(v.w, v)
-        for (v in content.allVocab) for (s in stems(v)) if (ok(s)) m.putIfAbsent(s, v)
+        for (v in content.allVocab) for (s in stemsOf(v)) if (ok(s)) m.putIfAbsent(s, v)
         m
     }
 
     private val byWord: Map<String, Vocab> by lazy { content.allVocab.reversed().associateBy { it.w } }
 
-    private fun hasKanji(s: String) = s.any { it.code in 0x4E00..0x9FFF || it == '々' }
     private fun ok(s: String) = s.isNotBlank() && (hasKanji(s) || s.length >= 2) && s.length <= MAX
-
-    private fun stems(v: Vocab): List<String> {
-        val w = v.w
-        if (!hasKanji(w) || w.length < 2) return emptyList()
-        val base = w.dropLast(1)
-        return when (v.pos) {
-            "v2" -> if (w.endsWith("る")) listOf(base) else emptyList()
-            "adj-i" -> if (w.endsWith("い")) listOf(base + "く", base + "か", base + "け", base) else emptyList()
-            "v1" -> {
-                val last = w.last()
-                val rows = godan[last] ?: return emptyList()
-                rows.map { base + it } + listOfNotNull(te[last]?.let { base + it })
-            }
-            else -> emptyList()
-        }
-    }
 
     fun find(text: String, glosses: List<List<String>> = emptyList()): List<Hit> {
         val gl = glosses.filter { it.isNotEmpty() && it[0].isNotBlank() }.associateBy { it[0] }
@@ -61,6 +44,25 @@ class WordFinder(private val content: Content) {
 
     companion object {
         const val MAX = 8
+        private fun hasKanji(s: String) = s.any { it.code in 0x4E00..0x9FFF || it == '々' }
+
+        /** 활용했을 때의 앞부분들(「書く」→「書き」「書い」…). */
+        fun stemsOf(v: Vocab): List<String> {
+            val w = v.w
+            if (!hasKanji(w) || w.length < 2) return emptyList()
+            val base = w.dropLast(1)
+            return when (v.pos) {
+                "v2" -> if (w.endsWith("る")) listOf(base) else emptyList()
+                "adj-i" -> if (w.endsWith("い")) listOf(base + "く", base + "か", base + "け", base) else emptyList()
+                "v1" -> {
+                    val last = w.last()
+                    val rows = godan[last] ?: return emptyList()
+                    rows.map { base + it } + listOfNotNull(te[last]?.let { base + it })
+                }
+                else -> emptyList()
+            }
+        }
+
         private val godan = mapOf(
             'う' to listOf("い", "わ", "え", "お"), 'く' to listOf("き", "か", "け", "こ"), 'ぐ' to listOf("ぎ", "が", "げ", "ご"),
             'す' to listOf("し", "さ", "せ", "そ"), 'つ' to listOf("ち", "た", "て", "と"), 'ぬ' to listOf("に", "な", "ね", "の"),

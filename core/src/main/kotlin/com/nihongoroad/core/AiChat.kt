@@ -51,6 +51,8 @@ data class AiTurn(
     val hints: List<String> = emptyList(),
     val words: List<AiWord> = emptyList(),
     val end: Boolean = false,
+    /** 복습 통화에서 이번에 학습자가 쓴 표현 번호(1부터). */
+    val used: List<Int> = emptyList(),
 )
 
 /** 주고받은 말 하나. 성리나 쪽은 AI가 보낸 글을 그대로 둠(다음 요청에 다시 보냄). */
@@ -78,6 +80,23 @@ object AiChat {
         AiTopic("자유롭게", "自由な話題"),
     )
 
+    /** 오늘 배운 표현으로 이야기하는 통화. */
+    val reviewTopic = AiTopic("오늘 복습", "今日勉強したこと")
+
+    private fun reviewBlock(r: TalkReview): String = """
+
+This is a REVIEW call. The learner just studied the dialogue and the reading below, and these target expressions:
+${r.targets.mapIndexed { i, t -> "${i + 1}. ${t.grammar?.p ?: t.label} (${t.ko})" + if (t.source.isNotBlank()) " - from: ${t.source.replace('\n', ' ')}" else "" }.joinToString("\n")}
+- Talk about the situations and ideas in the dialogue and the reading: ask what the learner thinks, what they would do, or about a similar experience of their own. Do not quiz them, do not act out the dialogue line by line, and do not explain grammar.
+- In every turn pick ONE target the learner has not used yet. Use it naturally in your own line, or ask a question that is easy to answer with it. Move to another target once they have used it, or after two tries.
+- At least one of the two "hints" must use a target the learner has not used yet.
+- "used": the numbers of the targets the learner actually used in THIS message (any conjugation counts, but it must be the learner's own words, used with the meaning given). Otherwise [].
+- In your last turn, praise the learner for using today's expressions.
+Dialogue:
+${r.dialogue}
+Reading:
+${r.reading}"""
+
     private val levelStyle = mapOf(
         Level.N5 to "Use only very basic N5 words and です/ます form. One short sentence, at most two.",
         Level.N4 to "Use N5–N4 words and grammar, です/ます form. One or two short sentences.",
@@ -100,12 +119,12 @@ object AiChat {
         else "The learner's name is \"$it\". Call them by this name in katakana with さん (for example 민수 → ミンスさん)."
     }
 
-    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS, learnerName: String = ""): String = """
+    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS, learnerName: String = "", review: TalkReview? = null): String = """
 Who is who:
 - You are Rina: 성리나 in Korean, リナ in Japanese (call yourself リナ). A cheerful Korean woman in her twenties who speaks fluent Japanese.
 - The user is a different person: a Korean learner of Japanese at JLPT ${level.label} level. The learner is NOT Rina. Never call the learner リナ or リナさん.
 - ${nameLine(learnerName)}
-- You are chatting in Japanese, like a video call between friends. Topic: ${topic.ja}.
+- You are chatting in Japanese, like a video call between friends. Topic: ${topic.ja}.${review?.let { reviewBlock(it) }.orEmpty()}
 
 How you speak ("ja"):
 - ${levelStyle.getValue(level)}
@@ -128,15 +147,18 @@ Other fields:
 - "words": up to three words from your "ja" that may be new at this level, with hiragana reading "r" and Korean meaning "ko".
 
 Reply with one JSON object only, no code fences, no other text:
-{"heard":"","ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],"end":false}
+{"heard":"","ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],${if (review != null) "\"used\":[]," else ""}"end":false}
 """.trim()
 
     // ---------- 폰 AI(작은 모델): 짧은 지시문, 대답과 번역만 ----------
 
     /** 폰 AI용 짧은 지시문. 작은 모델이라 교정·힌트 없이 대답과 한국어 번역만 받음. */
-    fun phoneSystemPrompt(level: Level, topic: AiTopic, learnerName: String = ""): String {
+    fun phoneSystemPrompt(level: Level, topic: AiTopic, learnerName: String = "", review: TalkReview? = null): String {
         val name = learnerName.trim().let { if (it.isEmpty()) "" else " The learner's name is \"$it\"; call them by it in katakana with さん." }
-        return "You are リナ (Rina), a cheerful Korean woman who speaks fluent Japanese. You chat in Japanese with a Korean learner of Japanese (JLPT ${level.label}) about ${topic.ja}.$name " +
+        val about = review?.let { r ->
+            " The learner studied these today: ${r.targets.joinToString("、") { it.label }}. Use one of them in each reply and ask a question the learner can answer with it."
+        }.orEmpty()
+        return "You are リナ (Rina), a cheerful Korean woman who speaks fluent Japanese. You chat in Japanese with a Korean learner of Japanese (JLPT ${level.label}) about ${topic.ja}.$name$about " +
             "${levelStyle.getValue(level)} React to what the learner said with your own thoughts, then ask one new question. Never call the learner リナ.\n" +
             "Reply in exactly two lines:\nJA: (your Japanese)\nKO: (natural Korean translation)"
     }
@@ -189,6 +211,7 @@ Reply with one JSON object only, no code fences, no other text:
             hints = hints.take(3),
             words = words.take(3),
             end = (obj["end"] as? JsonPrimitive)?.contentOrNull == "true",
+            used = (obj["used"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull() }.orEmpty(),
         )
     }
 
