@@ -8,14 +8,14 @@ plugins {
 
 android {
     namespace = "com.nihongoroad.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.nihongoroad.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 36
-        versionName = "1.36"
+        targetSdk = 36
+        versionCode = 37
+        versionName = "1.37"
     }
 
     // 정식 서명 키는 저장소 밖(사용자 폴더의 .nihongoroad/keystore.properties)에 둠
