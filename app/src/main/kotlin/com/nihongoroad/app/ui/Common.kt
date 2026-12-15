@@ -66,6 +66,8 @@ fun SessionScaffold(
     accent: Color = Brand.Navy,
     count: String? = null,
     actions: (@Composable () -> Unit)? = null,
+    /** 바뀌면(다음 카드·문제) 맨 위부터 보여 줌. */
+    page: Any? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -79,6 +81,7 @@ fun SessionScaffold(
     val p = palette()
     val bottom = remember { BottomSlot() }
     val scroll = rememberScrollState()
+    LaunchedEffect(page) { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().nightBg().statusBarsPadding().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
@@ -345,6 +348,12 @@ fun Modifier.followWhen(on: Boolean, key: Any? = null): Modifier {
         if (on) { kotlinx.coroutines.delay(80); r.bringIntoView() }
     }
     return this.bringIntoViewRequester(r)
+}
+
+/** 버튼을 눌러 새로 펼쳐진 내용이나 결과가 보이게 화면을 내림. */
+@Composable
+fun ShowBelow(key: Any? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().followWhen(true, key), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 /** 화면 상태를 회전에도 유지하고 싶을 때 쓰는 간단한 정수 상태. */

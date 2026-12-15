@@ -127,7 +127,7 @@ fun MiniTestSession(app: AppState, onClose: () -> Unit) {
     var wrong by remember { mutableStateOf(listOf<Question>()) }
     SessionScaffold(
         app, "미니테스트", i.toFloat() / qs.size.coerceAtLeast(1), onClose,
-        accent = Brand.Navy,
+        accent = Brand.Navy, page = i,
     ) {
         val q = qs.getOrNull(i)
         if (qs.isEmpty()) {
@@ -204,6 +204,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     SessionScaffold(
         app, if (drilling) "${s.title} 다지기" else s.title,
         if (drilling) di.toFloat() / dq!!.size else finished.toFloat() / total, onClose, accent = accent,
+        page = Triple(round, di, drilling),
     ) {
         val ctxDrill = androidx.compose.ui.platform.LocalContext.current
         val key = queue.firstOrNull()
@@ -301,7 +302,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     QuestionView(app, q) { ok -> next(if (ok) Grade.GOOD else Grade.AGAIN) }
                     var show by remember(key, round) { mutableStateOf(false) }
                     TextButton(onClick = { show = !show }) { Text(if (show) "설명 숨기기" else "문법 설명 보기") }
-                    if (show) GrammarLesson(app, g)
+                    if (show) ShowBelow { GrammarLesson(app, g) }
                 }
             }
         }
@@ -339,7 +340,7 @@ fun GrammarSession(
     var right by remember { mutableIntStateOf(0) }
     val total = items.size.coerceAtLeast(1)
 
-    SessionScaffold(app, "문법", gi.toFloat() / total, onClose, accent = Brand.Grammar) {
+    SessionScaffold(app, "문법", gi.toFloat() / total, onClose, accent = Brand.Grammar, page = Triple(gi, step, page)) {
         val g = items.getOrNull(gi)
         if (g == null) {
             LaunchedEffect(Unit) { dayStep?.let { app.markStep(it) } }
@@ -400,7 +401,7 @@ fun ListeningSession(app: AppState, n: Int, onClose: () -> Unit) {
     var right by remember { mutableIntStateOf(0) }
     SessionScaffold(
         app, "듣기", i.toFloat() / qs.size.coerceAtLeast(1), onClose,
-        accent = Brand.Listen,
+        accent = Brand.Listen, page = i,
     ) {
         val q = qs.getOrNull(i)
         if (q == null) {
@@ -443,7 +444,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
 
     SessionScaffold(
         app, "말하기", i.toFloat() / items.size.coerceAtLeast(1), onClose,
-        accent = Brand.Speak,
+        accent = Brand.Speak, page = i,
     ) {
         val item: SpeakItem? = items.getOrNull(i)
         if (item == null) {
@@ -474,7 +475,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
             } else {
                 val score = Speech.score(item, h)
                 val ok = score >= Speech.PASS
-                SpeakResultCard(item, h, score)
+                ShowBelow(h) { SpeakResultCard(item, h, score) }
                 PinnedBottom {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
@@ -507,7 +508,7 @@ fun ReadingSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com.
     var step by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     var showText by remember { mutableStateOf(false) }
-    SessionScaffold(app, "독해", step.toFloat() / (r.qs.size + 1), onClose, accent = Brand.Read) {
+    SessionScaffold(app, "독해", step.toFloat() / (r.qs.size + 1), onClose, accent = Brand.Read, page = step) {
         if (step == 0) {
             ReadingBody(app, r, if (r.qs.isNotEmpty()) "문제 풀기" else "다 읽었어요") { step = 1 }
         } else {
@@ -523,7 +524,7 @@ fun ReadingSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com.
                 }
                 QuestionView(app, q) { ok -> if (ok) right++; step++; showText = false }
                 TextButton(onClick = { showText = !showText }) { Text(if (showText) "본문 숨기기" else "본문 다시 보기") }
-                if (showText) ReadingBody(app, r)
+                if (showText) ShowBelow { ReadingBody(app, r) }
             }
         }
     }

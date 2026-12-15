@@ -270,14 +270,16 @@ fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish
         }
     }
     if (onFinish != null) PinnedBottom(nav) else if (pages.size > 1) nav()
-    if (showGloss && r.gl.isNotEmpty()) {
+    if (showGloss && r.gl.isNotEmpty()) ShowBelow {
         InfoCard {
             Text("어휘", fontWeight = FontWeight.Bold)
             r.gl.forEach { g -> Text("${g.getOrElse(0) { "" }}（${g.getOrElse(1) { "" }}）  ${g.getOrElse(2) { "" }}") }
         }
     }
-    if (showKo) InfoCard {
-        Text("번역(전체)", fontWeight = FontWeight.Bold)
-        r.ko.split("\n").filter { it.isNotBlank() }.forEach { Text(it) }
+    if (showKo) ShowBelow {
+        InfoCard {
+            Text("번역(전체)", fontWeight = FontWeight.Bold)
+            r.ko.split("\n").filter { it.isNotBlank() }.forEach { Text(it) }
+        }
     }
 }

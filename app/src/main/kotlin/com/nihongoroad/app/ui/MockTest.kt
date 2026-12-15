@@ -152,7 +152,7 @@ fun MockSession(app: AppState, level: Level, onClose: () -> Unit, onStart: (Sess
     val ss = left % 60
     SessionScaffold(
         app, Mock.sections[mq?.section ?: 0], i.toFloat() / qs.size.coerceAtLeast(1), onClose,
-        count = "%d:%02d".format(mm, ss), accent = if (left < 300) Brand.Wrong else Brand.Navy,
+        count = "%d:%02d".format(mm, ss), accent = if (left < 300) Brand.Wrong else Brand.Navy, page = i,
     ) {
         if (mq == null) { finished = true; return@SessionScaffold }
         Text("${i + 1} / ${qs.size}", fontSize = 12.sp, color = p.sub)

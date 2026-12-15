@@ -226,6 +226,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
     var showKo by remember { mutableStateOf(true) }
     var li by remember { mutableIntStateOf(0) }
     var heard by remember { mutableStateOf<List<String>?>(null) }
+    var hearAgain by remember { mutableIntStateOf(0) } // '다시 들어 보기'를 누른 횟수
     var noRecognizer by remember { mutableStateOf(false) }
     var spoken by remember { mutableIntStateOf(0) }
     var passed by remember { mutableIntStateOf(0) }
@@ -242,7 +243,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
     val qn = d.qs.size
     val total = (qn + 3).toFloat()
     val pal = palette()
-    SessionScaffold(app, "대화", step / total, onClose, accent = Brand.Dialogue) {
+    SessionScaffold(app, "대화", step / total, onClose, accent = Brand.Dialogue, page = step) {
         when {
             // 1. 듣기: 대본은 가리고 누가 말하는지만 보여 줌
             step == 0 -> {
@@ -342,7 +343,10 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
                             Text(line.jp, fontSize = 20.sp, lineHeight = 29.sp, color = pal.ink)
                             Text(line.kana, fontSize = 13.sp, color = pal.sub)
                             Text(line.ko, fontSize = 14.sp, color = pal.sub)
-                            PillButton("▶ 먼저 들어 보기", Brand.Dialogue) { app.tts.speak(line.jp, voice = voiceOf(d, line.s)) }
+                            PillButton(if (app.tts.speaking) "♪ 먼저 들어 보세요" else "↻ 다시 들어 보기", Brand.Dialogue) {
+                                // 결과가 나온 뒤에는 소리만, 말하기 전이면 듣고 나서 다시 마이크
+                                if (heard != null) app.tts.speak(line.jp, voice = voiceOf(d, line.s)) else hearAgain++
+                            }
                         }
                         fun next(ok: Boolean) {
                             mic.stop()
@@ -375,13 +379,20 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
                                 }
                             }
                         }
-                        // 내 차례: 상대 말이 끝나면 저절로 마이크를 켬
-                        LaunchedEffect(li, role) {
-                            if (noRecognizer || heard != null) return@LaunchedEffect
-                            withTimeoutOrNull(15000) { snapshotFlow { app.tts.speaking }.first { !it } }
-                            delay(250)
-                            if (heard == null && !mic.listening) listen()
+                        // 내 차례: 내 대사를 먼저 들려주고, 다 들은 뒤에 마이크를 켬
+                        LaunchedEffect(li, role, hearAgain) {
+                            if (heard != null) return@LaunchedEffect
+                            mic.stop()
+                            if (app.tts.canSpeak) {
+                                app.tts.speak(line.jp, voice = voiceOf(d, line.s))
+                                withTimeoutOrNull(3000) { snapshotFlow { app.tts.speaking }.first { it } }
+                                withTimeoutOrNull(60000) { snapshotFlow { app.tts.speaking }.first { !it } }
+                            }
+                            delay(300)
+                            if (!noRecognizer && heard == null && !mic.listening) listen()
                         }
+                        // 듣는 도중에 마이크를 직접 누르면 소리를 멈춤
+                        LaunchedEffect(mic.listening) { if (mic.listening) app.tts.stop() }
                     }
                     // 새 줄이 나오거나 결과가 뜨면 늘 맨 아래(지금 줄·마이크)까지 내림
                     ScrollToEnd(Triple(li, heard != null, mic.listening))
