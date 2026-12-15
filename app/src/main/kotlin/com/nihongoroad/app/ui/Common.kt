@@ -78,6 +78,7 @@ fun SessionScaffold(
     }
     val p = palette()
     val bottom = remember { BottomSlot() }
+    val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().nightBg().statusBarsPadding().navigationBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
@@ -96,9 +97,9 @@ fun SessionScaffold(
             if (count != null) Text(count, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             actions?.invoke()
         }
-        CompositionLocalProvider(LocalBottomSlot provides bottom) {
+        CompositionLocalProvider(LocalBottomSlot provides bottom, LocalSessionScroll provides scroll) {
             Column(
-                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
@@ -119,6 +120,20 @@ class BottomSlot {
 }
 
 val LocalBottomSlot = staticCompositionLocalOf<BottomSlot?> { null }
+
+/** 학습 화면의 스크롤(맨 아래로 내릴 때 씀). */
+val LocalSessionScroll = staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
+
+/** key가 바뀌면 학습 화면을 맨 아래까지 부드럽게 내림(새 줄·마이크가 늘 보이게). */
+@Composable
+fun ScrollToEnd(key: Any?) {
+    val s = LocalSessionScroll.current ?: return
+    LaunchedEffect(key) {
+        // 새 줄이 그려지고 높이가 늘어난 뒤에 내림(한 번 더 확인)
+        kotlinx.coroutines.delay(120); s.animateScrollTo(s.maxValue)
+        kotlinx.coroutines.delay(350); if (s.value < s.maxValue) s.animateScrollTo(s.maxValue)
+    }
+}
 
 /**
  * 이 안의 버튼을 학습 화면 맨 아래에 고정해서 보여 줌(스크롤하지 않아도 보임).

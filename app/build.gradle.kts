@@ -14,8 +14,8 @@ android {
         applicationId = "com.nihongoroad.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
-        versionName = "1.43"
+        versionCode = 44
+        versionName = "1.44"
     }
 
     // 정식 서명 키는 저장소 밖(사용자 폴더의 .nihongoroad/keystore.properties)에 둠

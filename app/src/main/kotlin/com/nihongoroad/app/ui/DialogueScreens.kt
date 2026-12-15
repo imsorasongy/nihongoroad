@@ -362,9 +362,16 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
                                 }
                             }
                         }
-                        // 내 차례가 오면 마이크·결과까지 보이게 화면을 내림
-                        Spacer(Modifier.height(1.dp).followWhen(true, li to (heard != null)))
+                        // 내 차례: 상대 말이 끝나면 저절로 마이크를 켬
+                        LaunchedEffect(li, role) {
+                            if (noRecognizer || heard != null) return@LaunchedEffect
+                            withTimeoutOrNull(15000) { snapshotFlow { app.tts.speaking }.first { !it } }
+                            delay(250)
+                            if (heard == null && !mic.listening) listen()
+                        }
                     }
+                    // 새 줄이 나오거나 결과가 뜨면 늘 맨 아래(지금 줄·마이크)까지 내림
+                    ScrollToEnd(Triple(li, heard != null, mic.listening))
                 }
             }
             // 5. 끝
