@@ -56,22 +56,26 @@ fun WordPic(vocabId: String, size: Dp, modifier: Modifier = Modifier): Boolean {
     return true
 }
 
-/** 그림 왼쪽, 읽기·단어·뜻 오른쪽. */
+/** 그림 왼쪽, 읽기·단어·뜻 오른쪽. 그림이 없는 단어는 같은 모양으로 가운데에. */
 @Composable
 fun PicWordHead(vocabId: String, word: String, reading: String, meaning: String, onSpeak: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
     val p = palette()
+    val ctx = LocalContext.current
+    val hasPic = remember(vocabId) { WordPics.has(ctx, vocabId) }
     androidx.compose.foundation.layout.Row(
         androidx.compose.ui.Modifier.fillMaxWidth(),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
+        horizontalArrangement = if (hasPic) androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp) else androidx.compose.foundation.layout.Arrangement.Center,
     ) {
-        WordPic(vocabId, 112.dp)
-        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
+        if (hasPic) WordPic(vocabId, 112.dp)
+        androidx.compose.foundation.layout.Column(if (hasPic) androidx.compose.ui.Modifier.weight(1f) else androidx.compose.ui.Modifier, horizontalAlignment = if (hasPic) androidx.compose.ui.Alignment.Start else androidx.compose.ui.Alignment.CenterHorizontally) {
             if (reading != word) androidx.compose.material3.Text(reading, fontSize = 15.sp, color = p.sub)
             // 스피커 · 단어 · 별표를 한 줄에
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 SpeakerIcon(onSpeak, 34.dp)
-                androidx.compose.material3.Text(word, fontSize = if (word.length <= 4) 40.sp else 28.sp, lineHeight = 46.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = p.ink, modifier = androidx.compose.ui.Modifier.weight(1f, fill = false))
+                // 글자 수에 맞춰 크기를 줄여 늘 한 줄에
+                val fs = when { word.length <= 2 -> 42; word.length == 3 -> 36; word.length == 4 -> if (hasPic) 28 else 36; word.length <= 6 -> if (hasPic) 22 else 28; else -> 20 }
+                androidx.compose.material3.Text(word, fontSize = fs.sp, lineHeight = (fs * 1.2f).sp, maxLines = 1, softWrap = false, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = p.ink, modifier = androidx.compose.ui.Modifier.weight(1f, fill = false))
                 trailing?.invoke()
             }
             androidx.compose.material3.Text(meaning, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = androidx.compose.ui.graphics.Color(0xFFFFE2C6))

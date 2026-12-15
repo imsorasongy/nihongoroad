@@ -270,12 +270,13 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     val say = { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
                     // 그림이 있는 단어는 답을 본 뒤 그림과 글자를 나란히
                     LaunchedEffect(key) { app.voicevox.warm(com.nihongoroad.app.wordSay(v.w, v.r)) }
-                    if (hasPic && (isNew || revealed)) PicWordHead(v.id, v.w, v.r, v.ko, say, star)
-                    else BigText(v.w, if (isNew || revealed) say else null, star)
+                    // 그림이 있든 없든 같은 모양: 읽기 / 스피커·단어·별표 / 뜻
+                    if (isNew || revealed) PicWordHead(v.id, v.w, v.r, v.ko, say, star)
+                    else BigText(v.w, null, star)
                     if (isNew || revealed) {
                         LaunchedEffect(key, round) { say() }
                         s.sources[key]?.let { (src, f) -> SourceCard(app, src, f, Brand.Vocab) }
-                        VocabBack(app, v, head = !hasPic)
+                        VocabBack(app, v, head = false)
                         PinnedBottom { GradeButtons(app, key, isNew) { next(it, false) } }
                     } else {
                         Text("뜻과 읽기를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
