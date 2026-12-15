@@ -219,8 +219,8 @@ fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish
     // 본문을 한 쪽씩 보여 줌. 옆으로 밀거나 아래 버튼으로 넘김.
     val pages = remember(r.id) { ReadingPages.split(r.jp) }
     // 지금 쪽부터, 그다음 쪽들을 미리 만들어 둠
-    Prefetch(app, r.id) { pages.map { it.joinToString("") to null } }
     var page by remember(r.id) { mutableIntStateOf(0) }
+    Prefetch(app, r.id to page) { pages.drop(page).take(2).map { it.joinToString("") to null } }
     var showKo by remember(r.id) { mutableStateOf(false) }
     var showGloss by remember(r.id) { mutableStateOf(false) }
     val last = pages.lastIndex
@@ -229,13 +229,12 @@ fun ReadingBody(app: AppState, r: Reading, finishLabel: String? = null, onFinish
         val t = to.coerceIn(0, last)
         if (t != page) { app.tts.stop(); page = t }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(r.t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        // 이 쪽 듣기(문법 예문과 같은 스피커). 읽는 중이면 멈추기.
+        SpeakerIcon({ if (app.tts.speaking) app.tts.stop() else app.tts.speak(pages[page].joinToString("")) }, 40.dp, stop = app.tts.speaking)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillButton(if (app.tts.speaking) "■ 멈추기" else "▶ 이 쪽 듣기", Brand.Navy) {
-            if (app.tts.speaking) app.tts.stop() else app.tts.speak(pages[page].joinToString(""))
-        }
         PillButton(if (showKo) "번역 숨기기" else "번역", Brand.Read) { showKo = !showKo }
         if (r.gl.isNotEmpty()) PillButton(if (showGloss) "어휘 숨기기" else "어휘", Brand.Read) { showGloss = !showGloss }
     }

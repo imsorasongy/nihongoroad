@@ -108,9 +108,12 @@ fun WordPopup(app: AppState, hit: WordFinder.Hit, onClose: () -> Unit) {
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(p.card).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(word, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                if (reading.isNotBlank() && reading != word) Text(reading, fontSize = 15.sp, color = p.sub, modifier = Modifier.padding(bottom = 5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(word, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                    if (reading.isNotBlank() && reading != word) Text(reading, fontSize = 15.sp, color = p.sub, modifier = Modifier.padding(bottom = 5.dp))
+                }
+                SpeakerIcon({ app.tts.speak(if (reading.isNotBlank() && k == null) com.nihongoroad.app.wordSay(word, reading) else word) }, 40.dp)
             }
             Text(meaning, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
             val tags = listOfNotNull(
@@ -127,7 +130,6 @@ fun WordPopup(app: AppState, hit: WordFinder.Hit, onClose: () -> Unit) {
                 kanji.forEach { kj -> Text("${kj.k}  ${kj.ko}", fontSize = 14.sp, color = p.ink) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("▶ 듣기", Brand.Navy) { app.tts.speak(if (reading.isNotBlank() && k == null) com.nihongoroad.app.wordSay(word, reading) else word) }
                 val inReview = key != null && app.card(key) != null
                 PillButton(if (added) "✓ 복습에 넣음" else if (inReview) "복습 중" else "+ 복습에 넣기", Brand.Right) {
                     if (added || inReview) return@PillButton

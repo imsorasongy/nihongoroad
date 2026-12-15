@@ -152,8 +152,8 @@ fun PinnedBottom(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun SpeakButton(app: AppState, text: String, label: String = "▶ 듣기") {
-    PillButton(if (label.startsWith("▶")) label else "▶ $label", Brand.Navy) { app.tts.speak(text) }
+fun SpeakButton(app: AppState, text: String, label: String = "듣기") {
+    SpeakerIcon({ app.tts.speak(text) })
 }
 
 /** 가나 읽기와 한글 발음 표기를 같이 보여 줌. */
@@ -173,12 +173,14 @@ fun InfoCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
 
 /** 작은 스피커 단추: 누르면 읽어 줌. */
 @Composable
-fun SpeakerIcon(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 34.dp) {
+fun SpeakerIcon(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 34.dp, stop: Boolean = false) {
     Box(
         Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(Brand.Navy.copy(alpha = 0.22f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.Icon(
+        // 읽는 중이면 같은 자리에 멈추기(■)
+        if (stop) Box(Modifier.size(size * 0.34f).clip(RoundedCornerShape(3.dp)).background(Color(0xFFAEB6FF)))
+        else androidx.compose.material3.Icon(
             androidx.compose.ui.res.painterResource(com.nihongoroad.app.R.drawable.ic_speaker), contentDescription = "듣기",
             tint = Color(0xFFAEB6FF), modifier = Modifier.size(size * 0.58f),
         )

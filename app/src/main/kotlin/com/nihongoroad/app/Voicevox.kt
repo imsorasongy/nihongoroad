@@ -152,7 +152,9 @@ class Voicevox(private val context: Context, private val tts: Tts) {
                     val f = found(p.style, p.text) ?: File(cacheDir, cacheName(p.style, p.text) + ".wav")
                     if (!f.exists() && s != null) {
                         val t0 = System.currentTimeMillis()
-                        val wav = s.synthesis(makeQuery(s, p.text, p.style), p.style).perform()
+                        // 한 조각이 실패해도 멈춰 버리지 않고 다음 조각으로 넘어감
+                        val wav = runCatching { s.synthesis(makeQuery(s, p.text, p.style), p.style).perform() }
+                            .onFailure { android.util.Log.w("Voicevox", "만들기 실패: ${p.text.take(30)}", it) }.getOrNull() ?: return@forEachIndexed
                         if (i == 0) lastMs = System.currentTimeMillis() - t0
                         val tmp = File(cacheDir, f.name + ".tmp")
                         tmp.writeBytes(wav)
@@ -186,15 +188,20 @@ class Voicevox(private val context: Context, private val tts: Tts) {
      * 아주 긴 문단만 문장 경계에서 CHUNK 글자쯤으로 나눔(첫 소리가 너무 늦지 않게).
      */
     private fun partsOf(text: String, quick: Boolean = false): List<String> {
-        val out = ArrayList<String>()
-        // quick: 첫 문장만 따로 먼저 만들어 빨리 말하기 시작(대화할 때)
-        if (quick) {
+        // 첫 문장은 따로 먼저 만들어 빨리 말하기 시작(나머지는 읽는 동안 만듦)
+        run {
             val t = text.trim()
             val cut = Regex("[。！？!?]").find(t)?.range?.last
             if (cut != null && cut < t.length - 1) {
-                return listOf(t.substring(0, cut + 1).trim()) + partsOf(t.substring(cut + 1))
+                if (cut > 0) return listOf(t.substring(0, cut + 1).trim()) + rest(t.substring(cut + 1))
             }
         }
+        return rest(text)
+    }
+
+    /** 문단마다, 긴 문단은 문장 경계에서 CHUNK 글자쯤으로 나눔. */
+    private fun rest(text: String): List<String> {
+        val out = ArrayList<String>()
         for (para in text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }) {
             val ss = para.split(Regex("(?<=[。！？!?])")).map { it.trim() }.filter { it.isNotEmpty() }
             var cur = ""
@@ -408,7 +415,7 @@ class Voicevox(private val context: Context, private val tts: Tts) {
         const val STYLE = 16
         const val CREDIT = "VOICEVOX:九州そら, 四国めたん, 春日部つむぎ, 玄野武宏, 剣崎雌雄"
         /** 한 번에 만드는 최대 길이(글자 수). 문단이 이보다 길 때만 나눔. */
-        const val CHUNK = 200
+        const val CHUNK = 90
         /** 억양 폭(1.0이 기본). 낮추면 음이 덜 튀고 차분해짐. */
         const val INTONATION = 0.7
         const val MODEL_BASE = "https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/"
