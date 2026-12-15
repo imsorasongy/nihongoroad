@@ -99,6 +99,8 @@ data class LevelContent(
     val grammar: List<Grammar>,
     val reading: List<Reading>,
     val dialogue: List<Dialogue> = emptyList(),
+    /** 하루 묶음(대화+독해). */
+    val days: List<DayPack> = emptyList(),
 )
 
 /** 앱 전체 내용. */

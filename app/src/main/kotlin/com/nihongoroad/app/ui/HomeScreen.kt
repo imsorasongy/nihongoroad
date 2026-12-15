@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import com.nihongoroad.app.AppState
 import com.nihongoroad.app.R
 import com.nihongoroad.core.ItemKind
+import com.nihongoroad.core.DayStep
+import androidx.compose.ui.draw.alpha
 import com.nihongoroad.core.Keys
 import com.nihongoroad.core.Planner
 import com.nihongoroad.core.Sessions
@@ -111,45 +113,22 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
     val date = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)) }
     val p = homePalette()
 
-    val newDone = { k: ItemKind -> progress.newToday[k] ?: 0 }
-    val areas = listOf(
-        Area("복습", "↻", HomeColors.Review, progress.reviewsToday, progress.reviewsToday + plan.reviews.size) {
-            plan.reviews.takeIf { it.isNotEmpty() }?.let { Session.Cards("복습", it.map { c -> c.key }) }
-        },
-        Area("단어", "あ", HomeColors.Vocab, newDone(ItemKind.VOCAB), newDone(ItemKind.VOCAB) + plan.newVocab.size) {
-            val list = plan.newVocab.ifEmpty { Planner.pickNew(content, settings, progress, 10, { it.vocab }, { it.id }) }
-            list.takeIf { it.isNotEmpty() }?.let { Session.Cards("단어", it.map { x -> x.id }) }
-        },
-        Area("한자", "字", HomeColors.Kanji, newDone(ItemKind.KANJI), newDone(ItemKind.KANJI) + plan.newKanji.size) {
-            val list = plan.newKanji.ifEmpty { Planner.pickNew(content, settings, progress, 5, { it.kanji }, { it.id }) }
-            list.takeIf { it.isNotEmpty() }?.let { Session.Cards("한자", it.map { x -> x.id }) }
-        },
-        Area("문법", "文", HomeColors.Grammar, newDone(ItemKind.GRAMMAR), newDone(ItemKind.GRAMMAR) + plan.newGrammar.size) {
-            val list = plan.newGrammar.ifEmpty { Planner.pickNew(content, settings, progress, 1, { it.grammar }, { Keys.grammar(it.id) }) }
-            list.takeIf { it.isNotEmpty() }?.let { Session.GrammarNew(it.map { x -> x.id }) }
-        },
-        Area("듣기", "耳", HomeColors.Listen, progress.listeningToday, plan.listening) {
-            val left = plan.listening - progress.listeningToday
-            Session.Listening(if (left > 0) left else 10)
-        },
-        Area("말하기", "口", HomeColors.Speak, progress.speakingToday, plan.speaking) {
-            val left = plan.speaking - progress.speakingToday
-            Session.Speaking(if (left > 0) left else 5)
-        },
-        Area("대화", "話", HomeColors.Dialogue, newDone(ItemKind.DIALOGUE), newDone(ItemKind.DIALOGUE) + plan.dialogue.size) {
-            val d = plan.dialogue.firstOrNull() ?: Sessions.nextDialogue(content, settings, progress, Random(System.nanoTime()))
-            d?.let { Session.DialogueS(it.id) }
-        },
-        Area("독해", "読", HomeColors.Read, newDone(ItemKind.READING), newDone(ItemKind.READING) + plan.reading.size) {
-            val r = plan.reading.firstOrNull() ?: Planner.levelOrder(settings).asSequence()
-                .flatMap { content[it].reading.asSequence() }
-                .firstOrNull { !app.isReadingDone(it.id) }
-            r?.let { Session.ReadingS(it.id) }
-        },
-    )
-    val next = areas.firstOrNull { it.left > 0 }
+    // 하루 묶음: 오늘의 대화 + 오늘의 독해
+    val pack = remember(v, settings) { app.dayPack() }
+    val dayNo = remember(v, settings) { app.dayNo() }
+    val dayCount = app.dayCount()
+    val stepsDone = remember(v, settings) { app.stepsDone() }
+    val reviewKeys = plan.reviews.map { it.key }
+    fun isDone(st: DayStep) = st in stepsDone || (st == DayStep.REVIEW && reviewKeys.isEmpty())
+    fun sessionOf(st: DayStep): Session? = pack?.let { DayPlanUi.session(app, content, it, st, progress, reviewKeys) }
+    val next = DayStep.core.firstOrNull { !isDone(it) }
     val allDone = next == null
-    val finished = areas.filter { it.total > 0 && it.left == 0 }
+    val doneCount = DayStep.core.count { isDone(it) }
+    /** 단계 열기. 할 것이 없으면(새 단어·문법이 없음) 마친 것으로 기록. */
+    val openStep: (DayStep) -> Unit = { st ->
+        val ss = sessionOf(st)
+        if (ss != null) onStart(ss) else app.markStep(st)
+    }
 
     val mini = remember(v) { app.miniResult() }
     val doneMini = allDone && mini != null
@@ -193,7 +172,7 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                     Box(Modifier.fillMaxWidth(ratio).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(Brand.Lantern, Brand.Sakura))))
                 }
                 Text(
-                    "${studiedMin} / ${settings.minutes}분" + if (!allDone) " · 약 ${plan.estimateMinutes.coerceAtLeast(1)}분 남음" else "",
+                    "${studiedMin} / ${settings.minutes}분" + if (!allDone) " · ${DayStep.core.size - doneCount}단계 남음" else "",
                     fontSize = 12.sp, color = p.sub, maxLines = 1,
                 )
             }
@@ -229,27 +208,40 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                 ) { Icon(Icons.Filled.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp)) }
             }
 
-            // 나의 일본어 길(제목 없이 그림만)
-            RoadStrip(settings.level)
+            // 오늘의 이야기: 일본어 길 그림 + 며칠째 + 오늘 제목
+            DayCard(settings.level, dayNo, dayCount, pack?.t ?: "", p)
 
-            // 오늘 할 것
-            SectionHead("오늘 할 것", p)
-            areas.chunked(4).forEach { row ->
+            // 오늘 할 것(하루 순서대로)
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.Bottom) {
+                Text("오늘 할 것", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.ink, modifier = Modifier.weight(1f))
+                Text("$doneCount / ${DayStep.core.size}", fontSize = 12.sp, color = p.sub)
+            }
+            DayStep.entries.chunked(4).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { a -> AreaTile(a, p, Modifier.weight(1f)) { a.start()?.let(onStart) } }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    row.forEach { st -> StepTile(st, isDone(st), st == next, p, Modifier.weight(1f)) { openStep(st) } }
                 }
             }
 
-            // 이어서 공부하기
+            // 이어서 공부하기 → 다 하면 미니테스트 → 다음 이야기
             Box(
                 Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp))
-                    .background(if (doneMini) Brush.horizontalGradient(listOf(p.card, p.card)) else Brush.horizontalGradient(listOf(Color(0xFF5866E0), Color(0xFF8B5CF6))))
-                    .clickable { if (allDone) onStart(Session.MiniTest) else next?.start?.invoke()?.let(onStart) },
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF5866E0), Color(0xFF8B5CF6))))
+                    .clickable {
+                        when {
+                            !allDone -> openStep(next!!)
+                            mini == null -> onStart(Session.MiniTest)
+                            else -> app.nextDayNow()
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    when { !allDone -> "▶  이어서 공부하기"; doneMini -> "↻  미니테스트 다시 (${mini!!.first}/${mini.second})"; else -> "✎  미니테스트" },
+                    when {
+                        !allDone -> "▶  이어서 공부하기"
+                        mini == null -> "✎  미니테스트"
+                        dayNo < dayCount -> "다음 이야기 미리 하기 ▶"
+                        else -> "↻  미니테스트 다시 (${mini.first}/${mini.second})"
+                    },
                     fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White,
                 )
             }
@@ -271,8 +263,8 @@ private val stops = listOf(175f to 238f, 483f to 303f, 783f to 272f, 1040f to 21
 
 /** 나의 일본어 길: 저녁 돌길 그림 위에 N5~N1. 지나온 레벨은 파랗게, 지금 레벨은 등불색으로 빛남. */
 @Composable
-private fun RoadStrip(now: com.nihongoroad.core.Level) {
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1536f / 448f).clip(RoundedCornerShape(16.dp))) {
+private fun RoadStrip(now: com.nihongoroad.core.Level, corner: androidx.compose.ui.unit.Dp = 16.dp) {
+    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1536f / 448f).clip(RoundedCornerShape(corner))) {
         Image(painterResource(R.drawable.scene_road), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
         com.nihongoroad.core.Level.entries.forEachIndexed { i, lv ->
             val (x, y) = stops[i]
@@ -315,6 +307,62 @@ private fun AreaTile(a: Area, p: HomePalette, modifier: Modifier, onClick: () ->
             val sz = Size(size.width - w, size.height - w)
             drawArc(Color.White.copy(alpha = 0.15f), 0f, 360f, false, tl, sz, style = Stroke(w))
             if (r > 0f) drawArc(if (full) Brand.Right else a.color, -90f, 360f * r, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
+        }
+    }
+}
+
+
+private val stepIcons = mapOf(
+    DayStep.REVIEW to R.drawable.ic_review, DayStep.DIALOGUE to R.drawable.ic_dialogue, DayStep.READING to R.drawable.ic_read,
+    DayStep.GRAMMAR to R.drawable.ic_grammar, DayStep.WORDS to R.drawable.ic_vocab, DayStep.SPEAK to R.drawable.ic_speak,
+    DayStep.REREAD to R.drawable.ic_reread, DayStep.EXTRA to R.drawable.ic_extra,
+)
+
+/** 오늘 할 것 한 칸: 그림 아이콘과 이름. 마친 칸은 흐리게 ✓, 지금 할 칸은 등불색으로 빛남. 추가 단어는 점선(선택). */
+@Composable
+private fun StepTile(st: DayStep, done: Boolean, now: Boolean, p: HomePalette, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    var m = modifier.clip(shape)
+    m = when {
+        now -> m.background(Brush.linearGradient(listOf(Color(0xFF3C4480), Color(0xFF4A3A7A)))).border(1.5.dp, Brand.Lantern, shape)
+        st == DayStep.EXTRA -> m.background(p.card.copy(alpha = 0.6f)).border(1.dp, Color.White.copy(alpha = 0.2f), shape)
+        else -> m.background(p.card)
+    }
+    Box(m.clickable(onClick = onClick)) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 7.dp).then(if (done) Modifier.alpha(0.55f) else Modifier),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(painterResource(stepIcons.getValue(st)), null, Modifier.size(44.dp))
+            Text(st.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = p.ink, maxLines = 1)
+        }
+        if (done) Box(
+            Modifier.align(Alignment.TopEnd).padding(5.dp).size(17.dp).clip(CircleShape).background(Brand.Right),
+            contentAlignment = Alignment.Center,
+        ) { Text("✓", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFF0B2A1A)) }
+        if (st == DayStep.EXTRA && !done) Text("선택", fontSize = 9.sp, color = p.sub, modifier = Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 4.dp))
+    }
+}
+
+/** 오늘의 이야기 카드: 위에 일본어 길(N5~N1), 아래에 며칠째 막대와 오늘 제목. */
+@Composable
+private fun DayCard(level: com.nihongoroad.core.Level, day: Int, count: Int, title: String, p: HomePalette) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF2F3772), Color(0xFF40336B))))
+            .border(1.dp, Brand.Lantern.copy(alpha = 0.25f), RoundedCornerShape(18.dp)),
+    ) {
+        RoadStrip(level, corner = 0.dp)
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${level.label} · ${day}일차", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Brand.Lantern)
+                val r = if (count == 0) 0f else (day.toFloat() / count).coerceIn(0f, 1f)
+                Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.15f))) {
+                    Box(Modifier.fillMaxWidth(r).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(Brand.Lantern, Brand.Sakura))))
+                }
+                Text("$day / ${count}일", fontSize = 11.5.sp, color = p.sub)
+            }
+            Text(title, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, color = p.ink, maxLines = 1)
         }
     }
 }

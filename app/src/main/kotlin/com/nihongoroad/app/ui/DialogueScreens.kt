@@ -213,13 +213,13 @@ fun DialogueDetail(app: AppState, d: Dialogue) {
  * 대화 학습: 듣기 → 내용 문제 → 대본 확인 → 한 사람 역할 맡아 말하기.
  */
 @Composable
-fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
+fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com.nihongoroad.core.DayStep? = null, mode: Int = 0) {
     val content = app.content ?: return
     val d = content.dialogue(id) ?: return
     Prefetch(app, d.id) { d.voiced() }
     val context = LocalContext.current
     // 0: 듣기, 1..qs: 문제, qs+1: 대본, qs+2: 역할 말하기, qs+3: 끝
-    var step by remember { mutableIntStateOf(0) }
+    var step by remember { mutableIntStateOf(if (mode == 2) d.qs.size + 1 else 0) }
     var right by remember { mutableIntStateOf(0) }
     var role by remember { mutableIntStateOf(d.me.coerceIn(0, d.sp.lastIndex)) }
     var showScript by remember { mutableStateOf(false) }
@@ -281,7 +281,9 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                 }
                 Text("줄을 누르면 거기서부터 읽어 줘요.", fontSize = 12.5.sp, color = pal.sub)
                 DialogueScript(app, d, role, showKana = true, showKo = showKo)
-                SurfaceCard {
+                if (mode == 1) {
+                    PinnedBottom { PrimaryButton("대화 마치기", { app.tts.stop(); step = qn + 3 }, Modifier.fillMaxWidth(), color = Brand.Dialogue) }
+                } else SurfaceCard {
                     Text("역할 말하기: 누구 대사를 말해 볼까요?", fontWeight = FontWeight.Bold, color = pal.ink)
                     SegmentRow(d.sp.map { it.ko }, role, { role = it })
                     PrimaryButton("역할 말하기 시작", {
@@ -352,15 +354,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
                         } else {
                             val score = Speech.score(item, h)
                             val ok = score >= Speech.PASS
-                            SurfaceCard {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Text("${(score * 100).toInt()}점", fontSize = 32.sp, fontWeight = FontWeight.Black, color = if (ok) Brand.Right else Brand.Wrong)
-                                    Column {
-                                        Text(if (ok) "통과예요." else "조금 더 또렷하게 말해 보세요.", fontWeight = FontWeight.Bold, color = pal.ink)
-                                        Text("들린 말: ${h.first()}", fontSize = 13.5.sp, color = pal.sub)
-                                    }
-                                }
-                            }
+                            SpeakResultCard(item, h, score)
                             PinnedBottom {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
@@ -375,7 +369,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit) {
             }
             // 5. 끝
             else -> {
-                LaunchedEffect(Unit) { if (!marked) { marked = true; app.markDialogueDone(d.id) } }
+                LaunchedEffect(Unit) { if (!marked) { marked = true; app.markDialogueDone(d.id); dayStep?.let { app.markStep(it) } } }
                 val lines = buildList {
                     if (qn > 0) add("문제 ${qn}개 중 ${right}개 맞혔어요.")
                     if (spoken > 0) add("내 대사 ${spoken}줄 중 ${passed}줄을 잘 말했어요.")

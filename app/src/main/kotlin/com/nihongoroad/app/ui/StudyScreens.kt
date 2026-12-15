@@ -57,12 +57,23 @@ import kotlin.random.Random
 
 /** 홈에서 여는 학습 화면 종류. */
 sealed interface Session {
-    data class Cards(val title: String, val keys: List<String>) : Session
-    data class GrammarNew(val ids: List<String>) : Session
+    /** step: 하루 단계로 연 것이면 그 단계(마치면 기록). sources: 카드마다 오늘 글에서 나온 문장. */
+    data class Cards(
+        val title: String, val keys: List<String>,
+        val step: com.nihongoroad.core.DayStep? = null,
+        val sources: Map<String, Pair<com.nihongoroad.core.SourceLine, String>> = emptyMap(),
+    ) : Session
+    data class GrammarNew(
+        val ids: List<String>,
+        val step: com.nihongoroad.core.DayStep? = null,
+        val sources: Map<String, Pair<com.nihongoroad.core.SourceLine, String>> = emptyMap(),
+    ) : Session
     data class Listening(val n: Int) : Session
     data class Speaking(val n: Int) : Session
-    data class ReadingS(val id: String) : Session
-    data class DialogueS(val id: String) : Session
+    /** again: 다시 읽기(문제 없이 소리 내어 읽기). */
+    data class ReadingS(val id: String, val step: com.nihongoroad.core.DayStep? = null, val again: Boolean = false) : Session
+    /** mode: 0 전체, 1 듣기·문제·대본까지, 2 역할 말하기부터. */
+    data class DialogueS(val id: String, val step: com.nihongoroad.core.DayStep? = null, val mode: Int = 0) : Session
     data object MiniTest : Session
     data object AiTalk : Session
     data class MockS(val level: com.nihongoroad.core.Level) : Session
@@ -94,11 +105,11 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
     chained?.let { SessionHost(app, it, onClose); return }
     when (session) {
         is Session.Cards -> CardsSession(app, session, onClose) { chained = it }
-        is Session.GrammarNew -> GrammarSession(app, session.ids, onClose)
+        is Session.GrammarNew -> GrammarSession(app, session.ids, onClose, session.step, session.sources)
         is Session.Listening -> ListeningSession(app, session.n, onClose)
         is Session.Speaking -> SpeakingSession(app, session.n, onClose)
-        is Session.ReadingS -> ReadingSession(app, session.id, onClose)
-        is Session.DialogueS -> DialogueSession(app, session.id, onClose)
+        is Session.ReadingS -> ReadingSession(app, session.id, onClose, session.step, session.again)
+        is Session.DialogueS -> DialogueSession(app, session.id, onClose, session.step, session.mode)
         Session.MiniTest -> MiniTestSession(app, onClose)
         Session.AiTalk -> AiTalkSession(app, onClose) { chained = it }
         is Session.MockS -> MockSession(app, session.level, onClose) { chained = it }
@@ -179,7 +190,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     val dq = drill
     val drilling = queue.isEmpty() && dq != null && di < dq.size
 
-    val accent = when (s.title) { "단어" -> Brand.Vocab; "한자" -> Brand.Kanji; else -> Brand.Navy }
+    val accent = when (s.title) { "단어", "추가 단어" -> Brand.Vocab; "한자" -> Brand.Kanji; else -> Brand.Navy }
     SessionScaffold(
         app, if (drilling) "${s.title} 다지기" else s.title,
         if (drilling) di.toFloat() / dq!!.size else finished.toFloat() / total, onClose, accent = accent,
@@ -200,6 +211,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                     Text("다지기 건너뛰기", color = palette().sub)
                 }
             } else {
+                LaunchedEffect(Unit) { s.step?.let { app.markStep(it) } }
                 val pal = palette()
                 val lines = buildList {
                     add("${valid.size}개를 마쳤어요.")
@@ -237,13 +249,18 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                 revealed = false
                 round++
             }
-            Text("남은 카드 ${queue.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("남은 카드 ${queue.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                // 복습·새 단어 카드에서도 바로 단어장에 넣기(별표)
+                if (Keys.kind(key) == ItemKind.VOCAB || Keys.kind(key) == ItemKind.KANJI) StarButton(app, key)
+            }
             when (Keys.kind(key)) {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key)!!
                     BigText(v.w, if (isNew || revealed) ({ app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }) else null)
                     if (isNew || revealed) {
                         LaunchedEffect(key, round) { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
+                        s.sources[key]?.let { (src, f) -> SourceCard(app, src, f, Brand.Vocab) }
                         VocabBack(app, v)
                         PinnedBottom { GradeButtons(app, key, isNew, ::next) }
                     } else {
@@ -309,7 +326,11 @@ private fun GradeButtons(app: AppState, key: String, isNew: Boolean, onGrade: (G
 
 /** 새 문법: 설명 → 연습 문제 → 다음 문법. */
 @Composable
-fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
+fun GrammarSession(
+    app: AppState, ids: List<String>, onClose: () -> Unit,
+    dayStep: com.nihongoroad.core.DayStep? = null,
+    sources: Map<String, Pair<com.nihongoroad.core.SourceLine, String>> = emptyMap(),
+) {
     val content = app.content ?: return
     val items = remember(ids) { ids.mapNotNull { content.grammar(it) } }
     Prefetch(app, ids) { items.flatMap { speakTextsOf(it) }.map { it to null } }
@@ -322,9 +343,11 @@ fun GrammarSession(app: AppState, ids: List<String>, onClose: () -> Unit) {
     SessionScaffold(app, "문법", gi.toFloat() / total, onClose, accent = Brand.Grammar) {
         val g = items.getOrNull(gi)
         if (g == null) {
+            LaunchedEffect(Unit) { dayStep?.let { app.markStep(it) } }
             DoneView("문법", listOf("${items.size}개를 익혔어요. 내일부터 복습에 나와요."), onClose)
         } else if (step == 0) {
             Text("${gi + 1} / ${items.size}", style = MaterialTheme.typography.labelMedium)
+            sources[g.id]?.let { (src, f) -> SourceCard(app, src, f, Brand.Grammar) }
             GrammarLesson(app, g)
             PinnedBottom { PrimaryButton(if (g.q.isEmpty()) "다음" else "연습 문제 풀기", { step = 1 }, Modifier.fillMaxWidth(), color = Brand.Grammar) }
         } else {
@@ -434,15 +457,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
             } else {
                 val score = Speech.score(item, h)
                 val ok = score >= Speech.PASS
-                SurfaceCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("${(score * 100).toInt()}점", fontSize = 34.sp, fontWeight = FontWeight.Black, color = if (ok) Brand.Right else Brand.Wrong)
-                        Column {
-                            Text(if (ok) "통과예요." else "조금 더 또렷하게 말해 보세요.", fontWeight = FontWeight.Bold, color = pal.ink)
-                            Text("들린 말: ${h.first()}", fontSize = 13.5.sp, color = pal.sub)
-                        }
-                    }
-                }
+                SpeakResultCard(item, h, score)
                 PinnedBottom {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
@@ -455,9 +470,23 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
 }
 
 @Composable
-fun ReadingSession(app: AppState, id: String, onClose: () -> Unit) {
+fun ReadingSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com.nihongoroad.core.DayStep? = null, again: Boolean = false) {
     val content = app.content ?: return
     val r = content.reading(id) ?: return
+    if (again) {
+        // 다시 읽기: 문제 없이 본문을 들으며 소리 내어 읽기
+        var finished by remember { mutableStateOf(false) }
+        SessionScaffold(app, "다시 읽기", if (finished) 1f else 0f, onClose, accent = Brand.Read) {
+            if (!finished) {
+                Text("들으면서 소리 내어 따라 읽어 보세요.", fontSize = 13.sp, color = palette().sub)
+                ReadingBody(app, r, "다 읽었어요") { finished = true }
+            } else {
+                LaunchedEffect(Unit) { dayStep?.let { app.markStep(it) } }
+                DoneView("다시 읽기", listOf("「${r.t}」를 다시 읽었어요."), onClose)
+            }
+        }
+        return
+    }
     var step by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     var showText by remember { mutableStateOf(false) }
@@ -467,7 +496,7 @@ fun ReadingSession(app: AppState, id: String, onClose: () -> Unit) {
         } else {
             val rq = r.qs.getOrNull(step - 1)
             if (rq == null) {
-                LaunchedEffect(id) { app.markReadingDone(id) }
+                LaunchedEffect(id) { app.markReadingDone(id); dayStep?.let { app.markStep(it) } }
                 DoneView("독해", listOf("${r.qs.size}문제 중 ${right}개 맞혔어요."), onClose)
             } else {
                 Text("문제 $step / ${r.qs.size}", style = MaterialTheme.typography.labelMedium)
@@ -479,6 +508,40 @@ fun ReadingSession(app: AppState, id: String, onClose: () -> Unit) {
                 TextButton(onClick = { showText = !showText }) { Text(if (showText) "본문 숨기기" else "본문 다시 보기") }
                 if (showText) ReadingBody(app, r)
             }
+        }
+    }
+}
+
+
+/**
+ * 말하기 결과: 점수, 목표 문장을 글자 묶음별 색으로(초록 잘됨 · 주황 다르게 들림 · 빨강 빠짐), 틀린 부분 설명.
+ * 들린 말을 그대로 늘어놓지 않음.
+ */
+@Composable
+fun SpeakResultCard(item: SpeakItem, heard: List<String>, score: Double) {
+    val pal = palette()
+    val ok = score >= Speech.PASS
+    val chk = remember(item, heard) { Speech.check(item, heard) }
+    SurfaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("${(score * 100).toInt()}점", fontSize = 32.sp, fontWeight = FontWeight.Black, color = if (ok) Brand.Right else Brand.Wrong)
+            Text(if (score >= 0.97) "아주 정확해요." else if (ok) "통과예요." else "아래 부분을 살려서 다시 말해 보세요.", fontWeight = FontWeight.Bold, color = pal.ink)
+        }
+        if (chk.marks.any { it.status != 0 }) {
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    chk.marks.forEach { m ->
+                        val style = when (m.status) {
+                            0 -> androidx.compose.ui.text.SpanStyle(color = Brand.Right)
+                            1 -> androidx.compose.ui.text.SpanStyle(color = Color(0xFFD9822B), fontWeight = FontWeight.Bold, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                            else -> androidx.compose.ui.text.SpanStyle(color = Brand.Wrong, fontWeight = FontWeight.Bold, background = Color(0x22D0594A))
+                        }
+                        pushStyle(style); append(m.text); pop()
+                    }
+                },
+                fontSize = 19.sp, lineHeight = 27.sp,
+            )
+            chk.tips.forEach { Text("• $it", fontSize = 13.5.sp, lineHeight = 19.sp, color = pal.ink) }
         }
     }
 }

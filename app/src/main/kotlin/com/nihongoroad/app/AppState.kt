@@ -15,6 +15,8 @@ import com.nihongoroad.core.DayPlan
 import com.nihongoroad.core.Grade
 import com.nihongoroad.core.ItemKind
 import com.nihongoroad.core.Keys
+import com.nihongoroad.core.DayPack
+import com.nihongoroad.core.DayStep
 import com.nihongoroad.core.Level
 import com.nihongoroad.core.Pace
 import com.nihongoroad.core.Planner
@@ -272,6 +274,54 @@ class AppState(private val context: Context) {
     }
 
     fun isDialogueDone(id: String) = Keys.dialogue(id) in done
+
+    // ── 하루 묶음(오늘의 대화 + 오늘의 독해) ──────────────────────────
+    private fun dayKey(lv: Level) = "day_${lv.label}"
+    private fun dayDoneKey(lv: Level) = "dayDoneAt_${lv.label}"
+    private fun stepsKey(lv: Level, day: Int) = "dsteps_${lv.label}_$day"
+
+    /** 지금 학습 레벨에서 몇째 날인지(1부터). 하루를 다 마친 다음 날이 되면 저절로 다음 날로 넘어감. */
+    fun dayNo(): Int {
+        val lv = settings.level
+        val days = content?.get(lv)?.days?.size ?: 0
+        var n = store.get(dayKey(lv))?.toIntOrNull() ?: 1
+        val doneAt = store.get(dayDoneKey(lv))?.toLongOrNull()
+        if (doneAt != null && doneAt < today() && n < days) {
+            n++
+            store.put(dayKey(lv), n.toString())
+            store.put(dayDoneKey(lv), "")
+        }
+        return n.coerceIn(1, days.coerceAtLeast(1))
+    }
+
+    fun dayPack(): DayPack? = content?.get(settings.level)?.days?.getOrNull(dayNo() - 1)
+    fun dayCount(): Int = content?.get(settings.level)?.days?.size ?: 0
+
+    fun stepsDone(): Set<DayStep> {
+        val raw = store.get(stepsKey(settings.level, dayNo())).orEmpty()
+        return raw.split(',').mapNotNull { n -> DayStep.entries.firstOrNull { it.name == n } }.toSet()
+    }
+
+    /** 하루 단계 하나를 마침. 핵심 단계를 다 마치면 그날을 끝낸 날로 기록. */
+    fun markStep(step: DayStep) {
+        val lv = settings.level
+        val day = dayNo()
+        val now = stepsDone() + step
+        store.put(stepsKey(lv, day), now.joinToString(",") { it.name })
+        if (DayStep.core.all { it in now } && store.get(dayDoneKey(lv)).isNullOrBlank()) store.put(dayDoneKey(lv), today().toString())
+        version++
+    }
+
+    /** 하루를 다 마친 뒤 다음 날 것을 바로 시작. */
+    fun nextDayNow() {
+        val lv = settings.level
+        val n = dayNo()
+        if (n < dayCount()) {
+            store.put(dayKey(lv), (n + 1).toString())
+            store.put(dayDoneKey(lv), "")
+            version++
+        }
+    }
 
     fun log(kind: String, n: Int = 1) {
         if (paceKind != null && (kind == LOG_LISTEN || kind == LOG_SPEAK)) paceCount += n

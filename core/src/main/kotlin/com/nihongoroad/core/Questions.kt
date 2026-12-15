@@ -186,4 +186,81 @@ object Speech {
     }
 
     const val PASS = 0.85
+
+    /**
+     * 틀린 부분 찾기: 목표 문장(표기나 가나 중 더 비슷한 쪽)을 글자 단위로 들린 말과 맞춰 보고,
+     * 글자 묶음마다 잘됨(0) / 다르게 들림(1) / 빠짐(2)을 매기고 한국어 설명을 만듦.
+     */
+    fun check(target: SpeakItem, candidates: List<String>): SpeakCheck {
+        val t1 = Kana.normalize(target.jp)
+        val t2 = Kana.normalize(target.kana)
+        var best: Triple<Double, String, String>? = null // 점수, 목표, 들린 말
+        for (c in candidates) {
+            val n = Kana.normalize(c)
+            for (t in listOf(t1, t2)) {
+                val sc = similarity(n, t)
+                if (best == null || sc > best.first) best = Triple(sc, t, n)
+            }
+        }
+        val (score, t, n) = best ?: return SpeakCheck(0.0, listOf(SpeakMark(t2, 2, "")), listOf("목소리가 잘 들리지 않았어요. 조금 더 크게 또박또박 말해 보세요."))
+        // 글자 단위 정렬
+        val dp = Array(t.length + 1) { IntArray(n.length + 1) }
+        for (i in 0..t.length) dp[i][0] = i
+        for (j in 0..n.length) dp[0][j] = j
+        for (i in 1..t.length) for (j in 1..n.length) {
+            dp[i][j] = minOf(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + if (t[i - 1] == n[j - 1]) 0 else 1)
+        }
+        val st = IntArray(t.length) { 2 }
+        val heardAt = Array(t.length) { "" }
+        var i = t.length
+        var j = n.length
+        while (i > 0 && j > 0) {
+            val same = t[i - 1] == n[j - 1]
+            if (dp[i][j] == dp[i - 1][j - 1] + (if (same) 0 else 1)) {
+                st[i - 1] = if (same) 0 else 1
+                if (!same) heardAt[i - 1] = n[j - 1].toString()
+                i--; j--
+            } else if (dp[i][j] == dp[i - 1][j] + 1) {
+                i--
+            } else {
+                j--
+            }
+        }
+        // 같은 결과끼리 묶기
+        val marks = mutableListOf<SpeakMark>()
+        var k = 0
+        while (k < t.length) {
+            var e = k
+            while (e + 1 < t.length && st[e + 1] == st[k]) e++
+            marks += SpeakMark(t.substring(k, e + 1), st[k], (k..e).joinToString("") { heardAt[it] })
+            k = e + 1
+        }
+        val tips = marks.filter { it.status != 0 }.take(3).map { m ->
+            if (m.status == 2) "'${m.text}' 부분이 안 들렸어요. 빠뜨리지 말고 말해 보세요."
+            else "'${m.text}'이(가) '${m.heard}'처럼 들렸어요. " + kanaTip(m.text, m.heard)
+        }
+        return SpeakCheck(score, marks, tips)
+    }
+
+    private val voicedPairs = listOf("かが", "きぎ", "くぐ", "けげ", "こご", "さざ", "しじ", "すず", "せぜ", "そぞ", "ただ", "ちぢ", "つづ", "てで", "とど", "はば", "ひび", "ふぶ", "へべ", "ほぼ", "はぱ", "ひぴ", "ふぷ", "へぺ", "ほぽ")
+
+    /** 한국 사람이 자주 틀리는 일본어 소리 짚어 주기 */
+    fun kanaTip(want: String, heard: String): String {
+        fun has(s: String, c: Char) = c in s
+        return when {
+            has(want, 'っ') != has(heard, 'っ') -> "작은 っ(촉음)는 한 박자 멈추듯 끊어 주세요."
+            has(want, 'ー') != has(heard, 'ー') || (want.length != heard.length && (want.endsWith("う") || want.endsWith("い") || heard.endsWith("う"))) ->
+                "장음(길게 끄는 소리)은 한 박자 더 끌어 주세요."
+            want.zip(heard).any { (a, b) -> voicedPairs.any { p -> (a == p[0] && b == p[1]) || (a == p[1] && b == p[0]) } } ->
+                "탁음(が·だ·ば)과 맑은 소리(か·た·は)를 구분해 주세요. 성대를 울리는지 확인해 보세요."
+            "ゃゅょ".any { has(want, it) || has(heard, it) } -> "작은 ゃ·ゅ·ょ는 앞 글자와 붙여 한 박자로 말해요."
+            has(want, 'ん') != has(heard, 'ん') -> "ん은 한 박자를 차지해요. 짧게 삼키지 마세요."
+            else -> "천천히 또박또박 다시 말해 보세요."
+        }
+    }
 }
+
+/** 말하기 결과 한 묶음: 글자, 결과(0 잘됨 · 1 다르게 들림 · 2 빠짐), 들린 글자 */
+data class SpeakMark(val text: String, val status: Int, val heard: String)
+
+data class SpeakCheck(val score: Double, val marks: List<SpeakMark>, val tips: List<String>)

@@ -90,16 +90,17 @@ class ContentTest {
             assertTrue(c.vocab.size > 300, "$lv vocab ${c.vocab.size}")
             assertTrue(c.kanji.size > 50, "$lv kanji")
             assertTrue(c.grammar.size > 50, "$lv grammar")
-            // N5·N4 25편, N3·N2 30편, N1 40편
-            val want = when (lv) { Level.N3, Level.N2 -> 30; Level.N1 -> 40; else -> 25 }
+            // N5·N4 40편, N3·N2 50편, N1 60편 (하루 = 대화 1 + 독해 1)
+            val want = when (lv) { Level.N3, Level.N2 -> 50; Level.N1 -> 60; else -> 40 }
             assertEquals(want, c.reading.size, "$lv reading")
             assertEquals(want, c.dialogue.size, "$lv dialogue")
+            assertEquals(want, c.days.size, "$lv days")
         }
-        assertEquals(150, content.allDialogue.size)
+        assertEquals(240, content.allDialogue.size)
         assertEquals(7640, content.allVocab.size)
         assertEquals(2041, content.allKanji.size)
         assertEquals(651, content.allGrammar.size)
-        assertEquals(150, content.allReading.size)
+        assertEquals(240, content.allReading.size)
     }
 
     @Test fun contentIsWellFormed() {
@@ -400,5 +401,31 @@ class SimulationTest {
         assertTrue(cards.size >= 1500, "started ${cards.size}")
         assertTrue(maxReviews <= 270)
         assertTrue(maxMinutes <= 60, "예상 시간 $maxMinutes")
+    }
+
+    @Test
+    fun speakCheckFindsMissingAndWrongParts() {
+        val item = SpeakItem("k", "がっこうに行きます", "がっこうにいきます", "학교에 갑니다")
+        val r = Speech.check(item, listOf("かこうにいきます"))
+        assertTrue(r.marks.any { it.status != 0 })
+        assertTrue(r.tips.isNotEmpty())
+        val ok = Speech.check(item, listOf("学校に行きます", "がっこうにいきます"))
+        assertTrue(ok.marks.all { it.status == 0 })
+    }
+
+    @Test fun dayPacksPointAtRealTextsAndSources() {
+        for (lv in Level.entries) for (p in content[lv].days) {
+            assertNotNull(content.dialogue(p.d), p.d)
+            assertNotNull(content.reading(p.r), p.r)
+            assertTrue(p.gr.isNotEmpty(), "${lv} ${p.day} 문법")
+            for (g in p.gr) {
+                assertNotNull(content.grammar(g.id), g.id)
+                assertNotNull(Days.source(content, p, g.f, g.`in`), "${lv} ${p.day} ${g.id} ${g.f}")
+            }
+            for (w in p.voc) {
+                assertNotNull(content.vocab(w.id), w.id)
+                assertNotNull(Days.source(content, p, w.f, w.`in`), "${lv} ${p.day} ${w.id} ${w.f}")
+            }
+        }
     }
 }
