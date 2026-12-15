@@ -135,7 +135,7 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
 
     Column(Modifier.fillMaxSize().nightBg().verticalScroll(rememberScrollState())) {
         // 맨 위 장면: 저녁 골목 그림, 오늘 공부 요약, 깜빡이는 리나
-        Box(Modifier.fillMaxWidth().height(196.dp + pad.calculateTopPadding()).clip(RectangleShape)) {
+        Box(Modifier.fillMaxWidth().height(180.dp + pad.calculateTopPadding()).clip(RectangleShape)) {
             Image(
                 painterResource(R.drawable.scene_evening), null, contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(0.4f, 0f), modifier = Modifier.matchParentSize(),
@@ -193,7 +193,7 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                     .background(Brush.horizontalGradient(listOf(Color(0xFF3A2F7A), Color(0xFF5A3A6E))))
                     .border(1.dp, Brand.Sakura.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                    .clickable { onStart(Session.AiTalk) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                    .clickable { onStart(Session.AiTalk) }.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -212,10 +212,6 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
             DayCard(settings.level, dayNo, dayCount, pack?.t ?: "", p)
 
             // 오늘 할 것(하루 순서대로)
-            Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.Bottom) {
-                Text("오늘 할 것", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.ink, modifier = Modifier.weight(1f))
-                Text("$doneCount / ${DayStep.core.size}", fontSize = 12.sp, color = p.sub)
-            }
             DayStep.entries.chunked(4).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { st -> StepTile(st, isDone(st), st == next, p, Modifier.weight(1f)) { openStep(st) } }
@@ -330,10 +326,10 @@ private fun StepTile(st: DayStep, done: Boolean, now: Boolean, p: HomePalette, m
     }
     Box(m.clickable(onClick = onClick)) {
         Column(
-            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 7.dp).then(if (done) Modifier.alpha(0.55f) else Modifier),
+            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 5.dp).then(if (done) Modifier.alpha(0.55f) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Image(painterResource(stepIcons.getValue(st)), null, Modifier.size(44.dp))
+            Image(painterResource(stepIcons.getValue(st)), null, Modifier.size(40.dp))
             Text(st.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = p.ink, maxLines = 1)
         }
         if (done) Box(
