@@ -272,6 +272,19 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
             }
             // 3. 대본 확인과 역할 고르기
             step == qn + 1 -> {
+                // 마지막 대사까지 다 읽으면 아래 '역할 말하기' 칸이 보이게 맨 아래로 내림
+                val scroll = LocalSessionScroll.current
+                LaunchedEffect(d.id) {
+                    var prev = -1
+                    snapshotFlow { app.tts.lineIndex }.collect { now ->
+                        val finished = now == -1 && prev == d.ln.lastIndex
+                        prev = now
+                        if (finished && scroll != null) {
+                            delay(400)
+                            if (!app.tts.speaking) scroll.animateScrollTo(scroll.maxValue)
+                        }
+                    }
+                }
                 SituationCard(d)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(if (app.tts.speaking) "■ 멈추기" else "▶ 전체 듣기", Brand.Dialogue) {
