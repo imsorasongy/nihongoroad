@@ -209,7 +209,14 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
 
     if (audio != null) SpeakerCard(app, audio, Brand.Listen, "잘 듣고 골라 보세요")
     if (q.prompt.isNotBlank()) BigText(q.prompt)
-    if (q.sub.isNotBlank()) {
+    val pic = q.pic
+    if (pic != null) {
+        // 그림 문제: 그림과 질문을 나란히
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            WordPic(pic, 120.dp)
+            Text(q.sub, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = p.ink, modifier = Modifier.weight(1f))
+        }
+    } else if (q.sub.isNotBlank()) {
         Text(
             q.sub, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = p.ink,
             textAlign = if (audio != null) TextAlign.Start else TextAlign.Center,

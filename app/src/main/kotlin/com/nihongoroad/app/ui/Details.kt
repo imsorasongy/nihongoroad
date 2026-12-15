@@ -48,9 +48,9 @@ val posLabel = mapOf(
 
 /** 단어 뒷면/상세. */
 @Composable
-fun VocabBack(app: AppState, v: Vocab) {
+fun VocabBack(app: AppState, v: Vocab, head: Boolean = true) {
     Prefetch(app, v.id) { speakTextsOf(v).map { it to null } }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (head) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ReadingLine(v.r)
         Text(v.ko, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         posLabel[v.pos]?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }

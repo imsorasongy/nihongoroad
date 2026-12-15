@@ -428,4 +428,15 @@ class SimulationTest {
             }
         }
     }
+
+    @Test fun pictureQuestionUsesWordWithPicture() {
+        val pool = content[Level.N5].vocab
+        val v = pool.first { it.w == "本" }
+        val q = QuestionFactory.picture(v, pool, setOf(v.id), Random(1))
+        assertNotNull(q)
+        assertEquals(QType.PICTURE, q.type)
+        assertEquals(v.id, q.pic)
+        assertEquals("本", q.options[q.answer])
+        assertEquals(null, QuestionFactory.picture(v, pool, emptySet(), Random(1)))
+    }
 }

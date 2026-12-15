@@ -120,7 +120,7 @@ object Sessions {
      * 단어는 뜻→일본어 떠올리기, 듣고 뜻 고르기, 예문 빈칸을 돌아가며 내고,
      * 한자는 그 한자가 들어간 단어의 읽기(배운 단어 먼저)를 냄. 약한 항목은 한 문제 더.
      */
-    fun drill(content: Content, keys: List<String>, progress: Progress, rnd: Random, max: Int = 20): List<Question> {
+    fun drill(content: Content, keys: List<String>, progress: Progress, rnd: Random, max: Int = 20, pics: Set<String> = emptySet()): List<Question> {
         val out = mutableListOf<Question>()
         var t = 0
         for (key in keys.distinct()) {
@@ -130,7 +130,7 @@ object Sessions {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key) ?: continue
                     val makers = listOf<() -> Question?>(
-                        { QuestionFactory.reverse(v, lv.vocab, rnd) },
+                        { QuestionFactory.picture(v, lv.vocab, pics, rnd) ?: QuestionFactory.reverse(v, lv.vocab, rnd) },
                         { QuestionFactory.listenWord(v, lv.vocab, rnd) },
                         { QuestionFactory.cloze(v, lv.vocab, rnd) },
                     )

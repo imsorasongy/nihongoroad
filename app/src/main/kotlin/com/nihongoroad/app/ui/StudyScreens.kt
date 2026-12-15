@@ -191,15 +191,26 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     val drilling = queue.isEmpty() && dq != null && di < dq.size
 
     val accent = when (s.title) { "단어", "추가 단어" -> Brand.Vocab; "한자" -> Brand.Kanji; else -> Brand.Navy }
+    // 오늘 배울 단어 한눈에(하루 「단어」 단계에서 처음 한 번)
+    var intro by remember(s) { mutableStateOf(s.step == com.nihongoroad.core.DayStep.WORDS && valid.size > 1) }
+    if (intro) {
+        SessionScaffold(app, s.title, 0f, onClose, accent = accent) {
+            Text("오늘 배울 단어 ${valid.size}개", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette().ink)
+            WordGrid(content, valid)
+            PinnedBottom { PrimaryButton("▶ 배우기 시작", { intro = false }, Modifier.fillMaxWidth(), color = accent) }
+        }
+        return
+    }
     SessionScaffold(
         app, if (drilling) "${s.title} 다지기" else s.title,
         if (drilling) di.toFloat() / dq!!.size else finished.toFloat() / total, onClose, accent = accent,
         count = if (drilling) "${di + 1}/${dq!!.size}" else "${finished.coerceAtMost(total)}/$total",
     ) {
+        val ctxDrill = androidx.compose.ui.platform.LocalContext.current
         val key = queue.firstOrNull()
         if (key == null) {
             if (dq == null) {
-                LaunchedEffect(Unit) { drill = Sessions.drill(content, valid, app.progress(), rnd, max = if (s.title == "복습") 10 else 20) }
+                LaunchedEffect(Unit) { drill = Sessions.drill(content, valid, app.progress(), rnd, max = if (s.title == "복습") 10 else 20, pics = WordPics.ids(ctxDrill).keys) }
             } else if (di < dq.size) {
                 if (di == 0) Text("방금 본 것으로 다지기 문제를 풀어요.", fontSize = 13.sp, color = palette().sub)
                 val q = dq[di]
@@ -257,11 +268,16 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
             when (Keys.kind(key)) {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key)!!
-                    BigText(v.w, if (isNew || revealed) ({ app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }) else null)
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val hasPic = remember(key) { WordPics.has(ctx, key) }
+                    val say = { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
+                    // 그림이 있는 단어는 답을 본 뒤 그림과 글자를 나란히
+                    if (hasPic && (isNew || revealed)) PicWordHead(v.id, v.w, v.r, v.ko, say)
+                    else BigText(v.w, if (isNew || revealed) say else null)
                     if (isNew || revealed) {
-                        LaunchedEffect(key, round) { app.tts.speak(com.nihongoroad.app.wordSay(v.w, v.r)) }
+                        LaunchedEffect(key, round) { say() }
                         s.sources[key]?.let { (src, f) -> SourceCard(app, src, f, Brand.Vocab) }
-                        VocabBack(app, v)
+                        VocabBack(app, v, head = !hasPic)
                         PinnedBottom { GradeButtons(app, key, isNew, ::next) }
                     } else {
                         Text("뜻과 읽기를 떠올려 보세요", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

@@ -2,7 +2,7 @@ package com.nihongoroad.core
 
 import kotlin.random.Random
 
-enum class QType { MEANING, READING, KANJI, GRAMMAR, LISTEN }
+enum class QType { MEANING, READING, KANJI, GRAMMAR, LISTEN, PICTURE }
 
 /**
  * 객관식 문제 하나.
@@ -17,6 +17,8 @@ data class Question(
     val options: List<String>,
     val answer: Int,
     val explain: String = "",
+    /** 그림 문제: 그림을 보여 줄 단어 id. */
+    val pic: String? = null,
 )
 
 object QuestionFactory {
@@ -53,6 +55,17 @@ object QuestionFactory {
             QType.MEANING, v.id, koMain(v.ko), "알맞은 일본어는?", null,
             v.w, (same + any).map { it.w }, "${v.w}（${v.r}）= ${v.ko}", rnd,
         )
+    }
+
+    /** 그림 보고 고르기: 단어 그림을 보여 주고 알맞은 일본어를 고름. 다른 보기도 그림이 있는 단어에서 먼저 고름. */
+    fun picture(v: Vocab, pool: List<Vocab>, pics: Set<String>, rnd: Random): Question? {
+        if (v.id !in pics) return null
+        val withPic = pool.asSequence().filter { it.id in pics && it.w != v.w && koMain(it.ko) != koMain(v.ko) }.shuffled(rnd)
+        val any = pool.asSequence().filter { it.w != v.w && koMain(it.ko) != koMain(v.ko) }.shuffled(rnd)
+        return build(
+            QType.PICTURE, v.id, "", "그림에 맞는 말은?", null,
+            v.w, (withPic + any).map { it.w }, "${v.w}（${v.r}）= ${v.ko}", rnd,
+        )?.copy(pic = v.id)
     }
 
     /** 예문 빈칸: 예문에서 그 단어를 빈칸으로 만들고 알맞은 단어를 고름. 예문에 단어가 그대로 없으면 null. */
