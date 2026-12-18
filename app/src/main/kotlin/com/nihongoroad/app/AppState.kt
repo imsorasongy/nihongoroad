@@ -578,9 +578,37 @@ class AppState(private val context: Context) {
         store.addAttempt(com.nihongoroad.app.data.Attempt(System.currentTimeMillis(), today(), key, "SPEAK", "SPEAK", ok, heard, target, "", score.toString(), "", 0, src))
     }
 
-    /** AI 대화에서 고쳐 준 표현 기록. */
-    fun recordFix(wrong: String, right: String, why: String) {
-        store.addAttempt(com.nihongoroad.app.data.Attempt(System.currentTimeMillis(), today(), "ai", "AI", "SPEAK", false, wrong, right, "", why, "", 0, "ai"))
+    // ───── AI 회화와 약점 ─────
+    /** 이번 통화에서 다룰 약점(한두 개). */
+    fun talkWeaks(): List<com.nihongoroad.core.TalkWeak> = content?.let { com.nihongoroad.core.TalkWeaks.pick(it, weakSpots(), ghostDue()) }.orEmpty()
+
+    /**
+     * 회화에서 고쳐 받은 것. 말 실수는 까닭과 함께 기록해서 내 약점과 약점 연습으로 이어지게 하고,
+     * 발음이 다르게 들린 것은 실수로 세지 않음(말하기 기록으로만 남김).
+     */
+    fun recordTalkFix(fix: com.nihongoroad.core.AiFix, said: String) {
+        store.addAttempt(com.nihongoroad.app.data.Attempt(
+            System.currentTimeMillis(), today(), "talk", if (fix.sound) "SPEAK" else "TALK", "SPEAK", false, fix.wrong, fix.right,
+            fix.slip.name, fix.why, "", 0, com.nihongoroad.core.TALK_SRC, said,
+        ))
+        attemptsCache = null
+    }
+
+    /** 회화에서 약점을 맞게 씀: 기록하고, 복습 카드는 '알맞음', 다시 보기는 한 단계 넘김. 올린 항목을 돌려줌. */
+    fun creditTalkWeak(w: com.nihongoroad.core.TalkWeak, said: String): List<String> {
+        val c = content ?: return emptyList()
+        val keys = com.nihongoroad.core.TalkWeaks.creditKeys(c, w, said)
+        val ghosts = store.ghosts()
+        (keys.ifEmpty { listOf("talk") }).forEach { k ->
+            store.addAttempt(com.nihongoroad.app.data.Attempt(
+                System.currentTimeMillis(), today(), k, "TALK", "SPEAK", true, said, "", "", "", w.slip.name, 0, com.nihongoroad.core.TALK_SRC,
+            ))
+            if (cards[k] != null) grade(k, Grade.GOOD)
+            if (k in ghosts) ghostResult(k, true)
+        }
+        attemptsCache = null
+        version++
+        return keys
     }
 
     /** 최근 days일 동안 이 까닭으로 틀린 횟수. */

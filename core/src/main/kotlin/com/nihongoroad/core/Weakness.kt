@@ -15,9 +15,16 @@ data class AttemptRow(
 data class WeakSpot(
     val slip: Slip, val errors: Int, val chances: Int,
     val example: String, val pairs: List<Pair<String, String>>,
+    /** AI 회화에서 틀린 것: (내가 한 말 전체, 틀린 조각, 맞는 조각). */
+    val talk: List<TalkSlip> = emptyList(),
 ) {
     val line: String get() = "최근 ${chances}번 중 ${errors}번"
 }
+
+data class TalkSlip(val said: String, val wrong: String, val right: String)
+
+/** 회화 기록에 붙이는 표시(src). */
+const val TALK_SRC = "talk"
 
 /** 같은 까닭으로 반복해서 틀리는 것 찾기. */
 object Weakness {
@@ -29,7 +36,8 @@ object Weakness {
             if (errs.size < 2) return@mapNotNull null
             val chances = rows.count { r -> r.slip == name || name in r.tested.split(',') }.coerceAtLeast(errs.size)
             val last = errs.last()
-            WeakSpot(slip, errs.size, chances, "${last.answer} → ${last.given}", errs.map { it.key to it.other }.distinct())
+            val talk = errs.filter { it.src == TALK_SRC }.map { TalkSlip(it.other, it.given, it.answer) }.distinctBy { it.wrong + "|" + it.right }
+            WeakSpot(slip, errs.size, chances, "${last.answer} → ${last.given}", errs.filter { it.src != TALK_SRC }.map { it.key to it.other }.distinct(), talk)
         }.sortedWith(compareByDescending<WeakSpot> { it.errors }.thenByDescending { it.errors.toDouble() / it.chances })
     }
 
@@ -50,7 +58,7 @@ object Weakness {
 
     /** 최근 사흘 정답률(단어·한자·문법 문제만). 기록이 적으면 null. */
     fun accuracy(rows: List<AttemptRow>, today: Long): Double? {
-        val rs = rows.filter { it.day > today - 3 && it.src != "practice" && it.src != "mock" && (it.key.startsWith("v:") || it.key.startsWith("k:") || it.key.startsWith("g:") || it.key.startsWith("u:")) }
+        val rs = rows.filter { it.day > today - 3 && it.src != "practice" && it.src != "mock" && it.src != TALK_SRC && (it.key.startsWith("v:") || it.key.startsWith("k:") || it.key.startsWith("g:") || it.key.startsWith("u:")) }
         if (rs.size < 30) return null
         return rs.count { it.ok }.toDouble() / rs.size
     }
@@ -112,6 +120,24 @@ object Practice {
         return makers.asSequence().mapNotNull { it() }.firstOrNull(ok)
     }
 
+    /** 회화에서 틀린 말 고치기: 내 문장에서 틀린 곳을 비우고 맞는 쪽 고르기. */
+    fun talkFix(t: TalkSlip, slip: Slip, rnd: Random): Question? {
+        if (t.wrong.isBlank() || t.right.isBlank() || t.wrong == t.right) return null
+        // 같은 앞뒤는 남기고 다른 곳만 비움: 公園に / 公園で → 公園（　　）, に·で
+        var pre = t.wrong.commonPrefixWith(t.right).length
+        var suf = t.wrong.drop(pre).commonSuffixWith(t.right.drop(pre)).length
+        if (pre + suf >= t.wrong.length || pre + suf >= t.right.length) { pre = 0; suf = 0 }
+        val w = t.wrong.substring(pre, t.wrong.length - suf)
+        val r = t.right.substring(pre, t.right.length - suf)
+        val blank = t.wrong.take(pre) + "（　　）" + t.wrong.takeLast(suf)
+        val prompt = if (t.said.contains(t.wrong)) t.said.replaceFirst(t.wrong, blank) else blank
+        val opts = listOf(r, w).shuffled(rnd)
+        return Question(
+            QType.GRAMMAR, "talk", prompt, "회화에서 틀린 말 · 맞는 쪽은?", options = opts, answer = opts.indexOf(r),
+            explain = "${t.wrong} → ${t.right}", why = opts.map { if (it == w) Why(slip) else null },
+        )
+    }
+
     /** 두 소리 중 들린 쪽 고르기(작은 ょ·촉음·장음·탁음). */
     private fun minimalPair(v: Vocab, slip: Slip, rnd: Random, content: Content): Question? {
         val alt = Diagnose.soundVariants(v.r, rnd).firstOrNull { it.second == slip }?.first ?: return null
@@ -137,6 +163,8 @@ object Practice {
         val keys = spot.pairs.map { it.first }.distinct()
         val learnedVocab = progress.cards.keys.filter { it.startsWith("v:") }.mapNotNull { content.vocab(it) }
         val out = ArrayList<Question>()
+        // 회화에서 틀린 내 문장부터(네 개까지)
+        spot.talk.takeLast(4).forEach { t -> talkFix(t, spot.slip, rnd)?.let { out += it } }
         when (spot.slip) {
             Slip.LONG, Slip.YOON, Slip.DAKU, Slip.SOKU -> {
                 val first = keys.mapNotNull { content.vocab(it) }

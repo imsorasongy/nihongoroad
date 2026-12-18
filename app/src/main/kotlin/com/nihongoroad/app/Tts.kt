@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nihongoroad.core.Kana
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -202,6 +203,49 @@ class Tts(context: Context, private val savedVoice: String? = null) {
         }
         tts.setPitch(1.0f)
         if (voice != null) useVoice(null)
+    }
+
+    /**
+     * 한국어로 말함(AI 튜터가 짚어 주는 말). 같은 폰 TTS 엔진의 한국어 목소리를 쓰고, 다 넣은 뒤 일본어 목소리로 되돌림.
+     * 입 모양은 한글 모음을 가나 모음으로 바꿔 맞춤. 한국어 목소리가 없으면 false.
+     */
+    fun speakKo(text: String): Boolean {
+        if (text.isBlank() || !ready) return false
+        external?.stop()
+        val ko = runCatching { tts.voices.orEmpty() }.getOrDefault(emptySet())
+            .filter { it.locale.language == "ko" && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
+            .maxByOrNull { it.quality }
+        val ok = if (ko != null) runCatching { tts.voice = ko }.isSuccess
+            else tts.setLanguage(Locale.KOREAN).let { it != TextToSpeech.LANG_MISSING_DATA && it != TextToSpeech.LANG_NOT_SUPPORTED }
+        if (!ok) { tts.setLanguage(Locale.JAPAN); useVoice(null); return false }
+        readings[text.trim()] = koMouth(text)
+        lineStamp = ""
+        lineIndex = -1
+        texts.clear()
+        tts.setSpeechRate(rate)
+        tts.setPitch(1.0f)
+        val id = "k${System.nanoTime()}"
+        lastId = id
+        texts[id] = text
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        if (ko == null) tts.setLanguage(Locale.JAPAN)
+        useVoice(null)
+        return true
+    }
+
+    /** 한글 글자마다 모음만 가나로(입 모양용): 가→あ, 기→い, 구→う, 게→え, 고→お. */
+    private fun koMouth(text: String): String = buildString {
+        for (c in text) {
+            val code = c.code - 0xAC00
+            if (code !in 0 until 11172) { if (Kana.isKana(c) || c in "?!.,。、？！ ") append(c); continue }
+            append(when ((code % 588) / 28) {
+                0, 2, 9 -> "あ"
+                4, 6, 8, 11, 12, 14 -> "お"
+                13, 16, 17, 18 -> "う"
+                19, 20 -> "い"
+                else -> "え"
+            })
+        }
     }
 
     /** VOICEVOX로 읽을 때 멈추기 위해 연결해 둠. */

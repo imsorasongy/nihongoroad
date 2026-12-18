@@ -33,8 +33,11 @@ data class AiConfig(val provider: AiProvider, val key: String, val model: String
     val ready: Boolean get() = provider == AiProvider.PHONE || (key.isNotBlank() && model.isNotBlank() && base.isNotBlank())
 }
 
-/** 내 말에서 고칠 곳 하나. */
-data class AiFix(val wrong: String, val right: String, val why: String)
+/**
+ * 내 말에서 고칠 곳 하나. slip: 앱의 틀린 까닭 중 하나.
+ * sound: 말을 틀린 게 아니라 발음이 다르게 알아들린 것. weak: 약점 번호(1부터, 아니면 0).
+ */
+data class AiFix(val wrong: String, val right: String, val why: String, val slip: Slip = Slip.UNKNOWN, val sound: Boolean = false, val weak: Int = 0)
 
 data class AiWord(val w: String, val r: String, val ko: String)
 
@@ -53,6 +56,10 @@ data class AiTurn(
     val end: Boolean = false,
     /** 복습 통화에서 이번에 학습자가 쓴 표현 번호(1부터). */
     val used: List<Int> = emptyList(),
+    /** 약점을 또 틀렸을 때 리나가 한국어로 짚어 주는 말(소리로 들려줌). */
+    val coach: String = "",
+    /** 이번 말에서 맞게 쓴 약점 번호(1부터). */
+    val weakOk: List<Int> = emptyList(),
 )
 
 /** 주고받은 말 하나. 성리나 쪽은 AI가 보낸 글을 그대로 둠(다음 요청에 다시 보냄). */
@@ -119,12 +126,26 @@ ${r.reading}"""
         else "The learner's name is \"$it\". Call them by this name in katakana with さん (for example 민수 → ミンスさん)."
     }
 
-    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS, learnerName: String = "", review: TalkReview? = null): String = """
+    /** 말할 때 드러나는 실수 종류(AI가 고를 것). */
+    private val talkSlips = listOf(Slip.PARTICLE, Slip.CONJ, Slip.GRAMMAR, Slip.SYNONYM, Slip.SOUND)
+    /** 발음이 다르게 들린 종류. */
+    private val soundSlips = listOf(Slip.LONG, Slip.SOKU, Slip.DAKU, Slip.YOON, Slip.SOUND)
+
+    private fun weakBlock(weak: List<TalkWeak>): String = if (weak.isEmpty()) "" else """
+
+The learner's weak points (W). They keep getting these wrong in quizzes:
+${weak.mapIndexed { i, w -> "W${i + 1}. ${w.label}: ${w.about}" + if (w.mistake.isNotBlank()) " (${w.mistake})" else "" }.joinToString("\n")}
+- About every other turn, ask something whose natural answer needs one of these (for example, for lend/borrow: "did you ever lend an umbrella to a friend?"). Never say it is practice and never name the grammar.
+- If the learner gets a weak point wrong (a real mistake, not a recognition error), set "fix" as usual with "weak" = its number, and set "coach": 1 or 2 short sentences in casual spoken Korean, as Rina talking to them: say kindly that they often mix this up, give the right way with the corrected Japanese, and ask them to say it again. Example: "貸す랑 借りる, 자주 헷갈리죠? 내가 빌려줄 때는 貸す예요. 友だちに傘を貸しました, 이렇게 다시 말해 볼래요?" Then "ja" is only a very short Japanese nudge such as 「もう一度どうぞ！」 with no new question. Coach the same weak point at most twice in this call.
+- Otherwise "coach" is "".
+- "weakOk": numbers of the weak points the learner used correctly in THIS message (their own words), otherwise [].""".trimEnd()
+
+    fun systemPrompt(level: Level, topic: AiTopic, turns: Int = TURNS, learnerName: String = "", review: TalkReview? = null, weak: List<TalkWeak> = emptyList()): String = """
 Who is who:
 - You are Rina: 성리나 in Korean, リナ in Japanese (call yourself リナ). A cheerful Korean woman in her twenties who speaks fluent Japanese.
 - The user is a different person: a Korean learner of Japanese at JLPT ${level.label} level. The learner is NOT Rina. Never call the learner リナ or リナさん.
 - ${nameLine(learnerName)}
-- You are chatting in Japanese, like a video call between friends. Topic: ${topic.ja}.${review?.let { reviewBlock(it) }.orEmpty()}
+- You are chatting in Japanese, like a video call between friends. Topic: ${topic.ja}.${review?.let { reviewBlock(it) }.orEmpty()}${weakBlock(weak)}
 
 How you speak ("ja"):
 - ${levelStyle.getValue(level)}
@@ -134,9 +155,10 @@ How you speak ("ja"):
 - When the learner's message is $START, greet them, introduce yourself as リナ, and open the topic. Give no correction.
 
 How you check the learner's message:
-- The text comes from speech recognition: ignore punctuation, spaces, and kana/kanji spelling, and never correct likely recognition errors (homophones).
-- The message may start with "$CANDIDATES" followed by numbered recognition candidates (best guess first). Decide which one the learner most likely said, given the conversation and their level, treat it as their message, and copy it into "heard". Without candidates, "heard" is an empty string.
-- If grammar, particles, conjugation, or word choice is wrong or unnatural, put the single most important correction in "fix": "wrong" is the exact fragment the learner said, "right" is the corrected fragment, "why" is one short sentence in Korean. Then "good" is null.
+- The text comes from speech recognition, and the recognizer often mishears a learner's accent. Ignore punctuation, spaces, and kana/kanji spelling.
+- The message may start with "$CANDIDATES" followed by numbered recognition candidates (best guess first). If ANY candidate is correct and fits the conversation, assume the learner said that one. Otherwise pick the one they most likely said. Copy your pick into "heard". Without candidates, "heard" is an empty string.
+- Before calling something a mistake, ask: could the learner have said it right and the recognizer misheard it? A fragment that sounds close to the right one (long vowel, small っ, voicing ゛, small ゃゅょ, a similar-sounding word, a word that makes no sense here) is a PRONUNCIATION issue, not a mistake. Then "fix" has "sound": true, "wrong" = what was heard, "right" = what they probably meant, "why" = one short Korean tip on which sound to say clearly, and "slip" is one of ${soundSlips.joinToString("/") { it.name }} (${soundSlips.joinToString(", ") { "${it.name} = ${it.label}" }}). Do not treat it as a grammar mistake and never coach it.
+- Only a clear mistake that cannot be explained by mishearing is a real mistake: put the single most important correction in "fix" with "sound": false: "wrong" is the exact fragment the learner said, "right" is the corrected fragment, "why" is one short sentence in Korean, "slip" is one of ${talkSlips.joinToString("/") { it.name }}/UNKNOWN (${talkSlips.joinToString(", ") { "${it.name} = ${it.label}" }}). Then "good" is null.
 - If it is fine, "fix" is null and "good" is a short Korean compliment (under 20 characters).
 - If the learner writes or says Korean, "fix" shows how to say it in Japanese ("wrong" = their Korean, "right" = Japanese, "why" = "이렇게 말해요"), then reply to the meaning.
 
@@ -147,7 +169,8 @@ Other fields:
 - "words": up to three words from your "ja" that may be new at this level, with hiragana reading "r" and Korean meaning "ko".
 
 Reply with one JSON object only, no code fences, no other text:
-{"heard":"","ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],${if (review != null) "\"used\":[]," else ""}"end":false}
+{"heard":"",${if (weak.isNotEmpty()) "\"coach\":\"\"," else ""}"ja":"…","kana":"…","ko":"…","fix":null,"good":null,"hints":["…","…"],"words":[{"w":"…","r":"…","ko":"…"}],${if (review != null) "\"used\":[]," else ""}${if (weak.isNotEmpty()) "\"weakOk\":[]," else ""}"end":false}
+"fix", when not null: {"wrong":"…","right":"…","why":"…","slip":"…","sound":false${if (weak.isNotEmpty()) ",\"weak\":0" else ""}}
 """.trim()
 
     // ---------- 폰 AI(작은 모델): 짧은 지시문, 대답과 번역만 ----------
@@ -193,7 +216,9 @@ Reply with one JSON object only, no code fences, no other text:
         fun s(o: JsonObject?, k: String): String? = (o?.get(k) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
         val fix = (obj["fix"] as? JsonObject)?.let { f ->
             val w = s(f, "wrong"); val r = s(f, "right")
-            if (w != null && r != null && w != r) AiFix(w, r, s(f, "why").orEmpty()) else null
+            val sound = (f["sound"] as? JsonPrimitive)?.contentOrNull == "true"
+            val slip = s(f, "slip")?.uppercase()?.let { n -> Slip.entries.firstOrNull { it.name == n } } ?: Slip.UNKNOWN
+            if (w != null && r != null && w != r) AiFix(w, r, s(f, "why").orEmpty(), slip, sound, if (sound) 0 else (s(f, "weak")?.toIntOrNull() ?: 0)) else null
         }
         val hints = (obj["hints"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }.orEmpty()
         val words = (obj["words"] as? JsonArray)?.mapNotNull { e ->
@@ -211,9 +236,14 @@ Reply with one JSON object only, no code fences, no other text:
             hints = hints.take(3),
             words = words.take(3),
             end = (obj["end"] as? JsonPrimitive)?.contentOrNull == "true",
-            used = (obj["used"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull() }.orEmpty(),
+            used = ints(obj["used"]),
+            coach = if (fix?.sound == true) "" else s(obj, "coach").orEmpty(),
+            weakOk = ints(obj["weakOk"]),
         )
     }
+
+    private fun ints(e: JsonElement?): List<Int> =
+        (e as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.removePrefix("W")?.toIntOrNull() }.orEmpty()
 
     // ---------- 요청 만들기 ----------
 
@@ -473,8 +503,11 @@ Reply with one JSON object only, no code fences, no other text:
     }
 
     /** 받는 중인 글에서 "ja"(일본어 대사)가 끝까지 왔으면 그 값. 아직이면 null. */
-    fun earlyJa(partial: String): String? {
-        val m = Regex("\"ja\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")").find(partial) ?: return null
+    fun earlyJa(partial: String): String? = earlyField(partial, "ja")
+
+    /** 받는 중인 글에서 한 칸의 값이 끝까지 왔으면 그 값(빈칸이면 null). */
+    fun earlyField(partial: String, name: String): String? {
+        val m = Regex("\"" + name + "\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")").find(partial) ?: return null
         return runCatching { (json.parseToJsonElement(m.groupValues[1]) as JsonPrimitive).content.trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,7 +74,8 @@ private val Rina = Brand.Dialogue
 /** 화면에 보이는 말 하나. 내 말의 교정은 성리나가 대답할 때 붙음. */
 private sealed interface Line {
     data class Rina(val turn: AiTurn) : Line
-    data class Me(val text: String, val fix: AiFix? = null, val good: String? = null) : Line
+    /** quiet: 리나가 말로 짚어 준 약점 실수(화면에는 교정 칸을 띄우지 않음). */
+    data class Me(val text: String, val fix: AiFix? = null, val good: String? = null, val quiet: Boolean = false) : Line
 }
 
 /** 성리나와 AI 대화. 주제를 고르면 시작하고, 열 번 주고받으면 끝남. */
@@ -181,10 +183,17 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
     val scope = rememberCoroutineScope()
     val cfg = remember { app.aiConfig }
     val phone = cfg.provider == AiProvider.PHONE
+    // 이번 통화에서 다룰 약점(폰 AI는 작은 모델이라 빼고)
+    val weak = remember { if (phone) emptyList() else app.talkWeaks() }
     val system = remember {
         if (phone) AiChat.phoneSystemPrompt(app.settings.level, topic, learnerName = app.myName, review = review)
-        else AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName, review = review)
+        else AiChat.systemPrompt(app.settings.level, topic, learnerName = app.myName, review = review, weak = weak)
     }
+    // 약점별: 맞게 쓴 횟수, 짚어 준 횟수, 복습에 올렸는지
+    val weakOk = remember { mutableStateMapOf<Int, Int>() }
+    val weakCoached = remember { mutableStateMapOf<Int, Int>() }
+    val credited = remember { HashSet<Int>() }
+    var coachNoVoice by remember { mutableStateOf("") }
     val history = remember { mutableStateListOf(ChatMsg(true, AiChat.START)) }
     val lines = remember { mutableStateListOf<Line>() }
     // 자막을 끈 채로 지금 말을 엿본 단계(1 일본어, 2 한국어까지). 말이 바뀌면 다시 0
@@ -212,6 +221,24 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
         app.tts.rate = r
     }
 
+    /** 약점을 짚어 줄 말이 있으면 한국어로 먼저 말하고, 다 말한 뒤 일본어 대사. */
+    fun speakTurn(coach: String, ja: String) {
+        if (coach.isBlank()) { speak(ja); return }
+        scope.launch {
+            app.tts.stop()
+            if (app.tts.speakKo(coach)) {
+                var waited = 0
+                while (!app.tts.speaking && waited < 1500) { delay(50); waited += 50 }
+                while (app.tts.speaking) delay(120)
+                delay(250)
+            } else {
+                // 폰에 한국어 목소리가 없으면 글로라도 보여 줌
+                coachNoVoice = coach
+            }
+            speak(ja)
+        }
+    }
+
     fun request() {
         loading = true
         error = null
@@ -228,7 +255,9 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                             AiChat.earlyJa(partial)?.let { ja ->
                                 early = ja
                                 com.nihongoroad.app.Lat.mark("일본어 대사 도착")
-                                scope.launch { speak(ja) }
+                                // 짚어 줄 말("coach")은 "ja"보다 앞에 오므로 이때 이미 와 있음
+                                val coach = AiChat.earlyField(partial, "coach").orEmpty()
+                                scope.launch { speakTurn(coach, ja) }
                             }
                         }
                     }
@@ -237,8 +266,17 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                 val turn = if (phone) AiChat.parsePhone(raw) else AiChat.parseTurn(raw)
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
-                if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = turn.heard.ifBlank { last.text }, fix = turn.fix, good = turn.good)
-                turn.fix?.let { f -> app.recordFix(f.wrong, f.right, f.why) }
+                coachNoVoice = ""
+                val said = (last as? Line.Me)?.let { turn.heard.ifBlank { it.text } }.orEmpty()
+                val weakFix = turn.fix?.weak?.takeIf { it in 1..weak.size && turn.coach.isNotBlank() }
+                if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = said, fix = turn.fix, good = turn.good, quiet = weakFix != null)
+                turn.fix?.let { f -> if (last is Line.Me) app.recordTalkFix(f, said) }
+                weakFix?.let { weakCoached[it - 1] = (weakCoached[it - 1] ?: 0) + 1 }
+                if (last is Line.Me) turn.weakOk.map { it - 1 }.filter { it in weak.indices }.distinct().forEach { i ->
+                    weakOk[i] = (weakOk[i] ?: 0) + 1
+                    // 복습 '알맞음'은 한 통화에 한 번만
+                    if (credited.add(i)) app.creditTalkWeak(weak[i], said)
+                }
                 if (review != null && last is Line.Me) {
                     // 단어는 글자로도 확인하고, 문법은 AI가 알려 준 것을 믿음(폰 AI는 알려 주지 않아서 글자로 확인)
                     used = used + turn.used.map { it - 1 }.filter { it in review.targets.indices } +
@@ -247,7 +285,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                 if (turn.kana.isNotBlank()) app.tts.readings[turn.ja.trim()] = turn.kana
                 lines += Line.Rina(turn)
                 peek = 0
-                if (early == null || early != turn.ja.trim()) speak(turn.ja)
+                if (early == null || early != turn.ja.trim()) speakTurn(if (early == null) turn.coach else "", turn.ja)
                 // AI가 일찍 끝내자고 해도 정한 횟수까지는 계속함
                 if (lines.count { it is Line.Rina } >= AiChat.TURNS) finished = true
             } catch (e: AiError) {
@@ -288,6 +326,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
     }
     if (showSummary) {
         SessionScaffold(app, "성리나와 대화", null, onClose, accent = Rina) {
+            WeakTalkCard(app, weak, weakOk, weakCoached, lines, onStart)
             if (review != null) SurfaceCard {
                 Text("배운 표현 ${used.size} / ${review.targets.size}개를 써 봤어요", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = palette().ink)
                 TargetChips(review, used, dark = true) { app.tts.speak(review.targets[it].say) }
@@ -369,9 +408,14 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                     lastRina != null -> {
                         val shown = maxOf(subtitle, peek)
                         Caption(Modifier.clickable { if (shown < 2) { peek = shown + 1; if (subtitle == 0 && peek == 1) peeks++ } }) {
+                            if (coachNoVoice.isNotBlank()) Text(coachNoVoice, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
                             if (shown == 0) {
                                 Text("♪ 잘 들어 보세요 · 누르면 자막", color = Color.White.copy(alpha = 0.75f), fontSize = 13.5.sp)
                             } else {
+                                // 한국어로 짚어 준 말: 일+한 자막일 때만(말로 들려주는 게 먼저)
+                                if (shown >= 2 && lastRina.turn.coach.isNotBlank() && coachNoVoice.isBlank()) {
+                                    Text(lastRina.turn.coach, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, textAlign = TextAlign.Center)
+                                }
                                 Text(lastRina.turn.ja, color = Color.White, fontSize = 18.sp, lineHeight = 25.sp, textAlign = TextAlign.Center)
                                 if (shown >= 2 && lastRina.turn.ko.isNotBlank()) {
                                     Text(lastRina.turn.ko, color = Color.White.copy(alpha = 0.75f), fontSize = 13.5.sp, textAlign = TextAlign.Center)
@@ -455,7 +499,7 @@ private fun MyCaption(me: Line.Me, pending: Boolean) {
             modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Brand.Navy.copy(alpha = if (pending) 0.6f else 0.85f))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         )
-        me.fix?.let { FixCard(it, Modifier.widthIn(max = 300.dp).background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(10.dp))) }
+        me.fix?.takeIf { !me.quiet }?.let { FixCard(it, Modifier.widthIn(max = 300.dp).background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(10.dp))) }
         me.good?.let { g ->
             Text(
                 "✓ $g", color = Color.White, fontSize = 12.5.sp,
@@ -473,9 +517,73 @@ private fun FixCard(f: AiFix, modifier: Modifier = Modifier) {
         modifier.clip(RoundedCornerShape(10.dp)).background(FixColor.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text("✎ 고쳐 볼까요", color = FixColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        // 발음이 다르게 알아들린 것은 실수가 아니라 소리 문제로
+        Text(if (f.sound) "🔈 이렇게 들렸어요" else "✎ 고쳐 볼까요", color = FixColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text("${f.wrong} → ${f.right}", color = FixColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         if (f.why.isNotBlank()) Text(f.why, color = FixColor, fontSize = 12.5.sp)
+    }
+}
+
+private fun times(n: Int) = when (n) { 1 -> "한"; 2 -> "두"; 3 -> "세"; 4 -> "네"; else -> "$n" } + " 번"
+
+/** 받침이 있으면 a, 없으면 b(한글로 끝나지 않으면 b). */
+private fun josa(word: String, a: String, b: String): String {
+    val c = word.lastOrNull { !it.isWhitespace() } ?: return b
+    val code = c.code - 0xAC00
+    return if (code in 0 until 11172 && code % 28 != 0) a else b
+}
+
+/**
+ * 통화 끝 약점 정리: 맞게 쓴 약점(복습 '알맞음'), 또 틀린 약점과 반복되는 실수(약점 연습으로).
+ * 다룬 약점도 실수도 없으면 아무것도 안 보임.
+ */
+@Composable
+private fun WeakTalkCard(
+    app: AppState, weak: List<com.nihongoroad.core.TalkWeak>, ok: Map<Int, Int>, coached: Map<Int, Int>,
+    lines: List<Line>, onStart: (Session) -> Unit,
+) {
+    val pal = palette()
+    val spots = remember { app.weakSpots().map { it.slip }.toSet() }
+    val fixes = lines.filterIsInstance<Line.Me>().mapNotNull { it.fix }.filter { !it.sound }
+    data class WRow(val good: Boolean, val title: String, val detail: String, val practice: com.nihongoroad.core.Slip?)
+    val rows = remember(lines.size) {
+        val out = ArrayList<WRow>()
+        weak.forEachIndexed { i, w ->
+            val n = ok[i] ?: 0
+            val c = coached[i] ?: 0
+            val wrong = fixes.lastOrNull { it.weak == i + 1 }
+            when {
+                n > 0 -> out += WRow(true, "${w.label}, ${times(n)} 맞게 썼어요",
+                    (if (c > 0) "짚어 준 뒤 고쳐 말했어요 · " else "") + "복습에 '알맞음'으로 넣었어요", null)
+                c > 0 -> out += WRow(false, "${w.label}, 이번에도 헷갈렸어요", wrong?.let { "${it.wrong} → ${it.right}" }.orEmpty(),
+                    w.slip.takeIf { it in spots })
+            }
+        }
+        // 약점 말고도 같은 까닭으로 또 틀린 것
+        fixes.filter { it.weak == 0 && it.slip != com.nihongoroad.core.Slip.UNKNOWN }.groupBy { it.slip }.forEach { (slip, fs) ->
+            if (out.any { it.practice == slip }) return@forEach
+            val again = slip in spots
+            out += WRow(false, "${slip.label}${josa(slip.label, "이", "가")} ${if (again) "또 " else ""}나왔어요",
+                fs.last().let { "${it.wrong} → ${it.right}" }, slip.takeIf { again })
+        }
+        out
+    }
+    if (rows.isEmpty()) return
+    SurfaceCard {
+        Text("약점, 이번 통화에서는", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = pal.ink)
+        rows.forEach { r ->
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (r.good) "✓" else "!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.size(24.dp).clip(CircleShape).background(if (r.good) Brand.Right else Brand.Sakura).padding(top = 2.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(r.title, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = pal.ink)
+                    if (r.detail.isNotBlank()) Text(r.detail, fontSize = 12.5.sp, color = pal.sub)
+                    r.practice?.let { s -> PillButton("${s.label} 연습하기 ›", Brand.Sakura) { onStart(Session.PracticeS(s.name)) } }
+                }
+            }
+        }
     }
 }
 
@@ -484,7 +592,9 @@ private fun FixCard(f: AiFix, modifier: Modifier = Modifier) {
 private fun AiSummary(app: AppState, lines: List<Line>, peeks: Int, onStart: (Session) -> Unit) {
     val pal = palette()
     val mine = lines.filterIsInstance<Line.Me>()
-    val fixes = mine.mapNotNull { it.fix }
+    // 발음이 다르게 들린 것은 고칠 곳으로 세지 않음
+    val fixes = mine.mapNotNull { it.fix }.filter { !it.sound }
+    val heard = mine.mapNotNull { it.fix }.filter { it.sound }
     val words = lines.filterIsInstance<Line.Rina>().flatMap { it.turn.words }.distinctBy { it.w }
     SurfaceCard {
         Text("대화 끝!", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = pal.ink)
@@ -497,6 +607,11 @@ private fun AiSummary(app: AppState, lines: List<Line>, peeks: Int, onStart: (Se
     if (fixes.isNotEmpty()) SurfaceCard {
         Text("고친 표현", fontWeight = FontWeight.Bold, color = pal.ink)
         fixes.forEach { FixCard(it, Modifier.fillMaxWidth()) }
+    }
+    if (heard.isNotEmpty()) SurfaceCard {
+        Text("잘 안 들린 말", fontWeight = FontWeight.Bold, color = pal.ink)
+        Text("말을 틀린 게 아니라 발음이 다르게 알아들린 거예요.", fontSize = 12.5.sp, color = pal.sub)
+        heard.forEach { FixCard(it, Modifier.fillMaxWidth()) }
     }
     if (words.isNotEmpty()) {
         val content = app.content
