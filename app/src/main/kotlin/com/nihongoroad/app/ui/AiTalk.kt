@@ -203,7 +203,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
     var draft by remember { mutableStateOf("") }
     // 복습 통화: 내가 쓴 표현 번호(0부터)
     var used by remember { mutableStateOf(emptySet<Int>()) }
-    var tapped by remember { mutableStateOf<Int?>(null) }
+    var showTargets by remember { mutableStateOf(false) }
     val rinaTurns = lines.count { it is Line.Rina }
 
     fun speak(text: String, slow: Boolean = false) {
@@ -361,25 +361,48 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                     color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
                 )
             }
+            // 복습 통화: 써 볼 표현은 작은 버튼으로. 누르면 리나 화면 위에 목록
+            if (review != null) {
+                Text(
+                    "표현 ${used.size}/${review.targets.size}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(end = 6.dp).clip(CircleShape)
+                        .background(if (showTargets) Rina.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.1f))
+                        .clickable { showTargets = !showTargets }.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
             Text(
                 "자막 " + listOf("끔", "일본어", "일+한")[subtitle], color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = if (subtitle > 0) 0.22f else 0.1f))
                     .clickable { app.updateAiSubtitle((subtitle + 1) % 3) }.padding(horizontal = 12.dp, vertical = 7.dp),
             )
         }
-        // 복습 통화: 써 볼 표현. 누르면 들려주고 뜻을 보여 줌(뜻 자리는 늘 남겨 둠)
-        if (review != null) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TargetChips(review, used) { i -> tapped = i; if (!mic.listening) speak(review.targets[i].say) }
-            val tp = tapped?.let { review.targets[it] }
-            Text(
-                if (tp == null) "이 표현을 써 보세요 · 누르면 뜻과 소리" else "${tp.label}${tp.vocab?.let { "（${it.r}）" }.orEmpty()}  ${tp.ko}",
-                color = Color.White.copy(alpha = if (tp == null) 0.6f else 0.95f), fontSize = 12.5.sp, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
         // 가운데: 성리나 화면. 아래에 지금 하는 말만 자막으로
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFFF4EFE8))) {
             SeongPortrait(v, Modifier.fillMaxSize(), upperBody = true, dusk = true)
+            if (review != null && showTargets) Column(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xE61B2044)).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("이번 통화에서 써 볼 표현", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                    Text("닫기", color = Color.White.copy(alpha = 0.7f), fontSize = 12.5.sp,
+                        modifier = Modifier.clickable { showTargets = false }.padding(6.dp))
+                }
+                review.targets.forEachIndexed { i, t ->
+                    val on = i in used
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { if (!mic.listening) speak(t.say) }.padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (on) "✓" else "·", color = if (on) Brand.Right else Color.White.copy(alpha = 0.5f), fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(18.dp))
+                        Text(t.label + (t.vocab?.let { "（${it.r}）" } ?: ""), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("  " + t.ko, color = Color.White.copy(alpha = 0.7f), fontSize = 12.5.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
             if (app.tts.speaking) {
                 Text(
                     "● 말하는 중", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
