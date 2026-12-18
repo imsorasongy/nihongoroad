@@ -249,5 +249,7 @@ private fun bodyCrop(view: Size): Rect {
     val cw = 660f
     val ch = cw * view.height / view.width
     val left = 512f - cw / 2
-    return Rect(left, 1024f - ch, left + cw, 1024f)
+    // 화면이 낮으면 아래(몸)를 자르고 머리는 늘 보이게
+    val top = minOf(1024f - ch, 40f)
+    return Rect(left, top, left + cw, top + ch)
 }

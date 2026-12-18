@@ -205,6 +205,9 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     var di by remember(s) { mutableIntStateOf(0) }
     var dRight by remember(s) { mutableIntStateOf(0) }
     var dWrong by remember(s) { mutableStateOf(listOf<Question>()) }
+    // 복습 다지기 끝에 붙이는 것: 지난번 틀린 것 다시 보기, 약점 연습(하루 한 번). 문제 → 위에 보일 이름
+    val extra = remember(s) { HashMap<Question, String>() }
+    val isReview = s.step == com.nihongoroad.core.DayStep.REVIEW || s.title == "복습"
     val dq = drill?.list
     val drilling = queue.isEmpty() && dq != null && di < dq.size
 
@@ -228,15 +231,35 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
         val key = queue.firstOrNull()
         if (key == null) {
             if (dq == null) {
-                LaunchedEffect(Unit) { drill = RetryQueue(Sessions.drill(content, valid, app.progress(), rnd, max = if (s.title == "복습") 10 else 20, pics = WordPics.ids(ctxDrill).keys, recall = app.recallKeys())) }
+                LaunchedEffect(Unit) {
+                    val base = Sessions.drill(content, valid, app.progress(), rnd, max = if (isReview) 10 else 20, pics = WordPics.ids(ctxDrill).keys, recall = app.recallKeys())
+                    val add = ArrayList<Question>()
+                    if (isReview) {
+                        val progress = app.progress()
+                        val pics = WordPics.ids(ctxDrill).keys
+                        val recall = app.recallKeys()
+                        app.ghostDue().filter { it !in valid }.shuffled(rnd).take(8)
+                            .mapNotNull { com.nihongoroad.core.Practice.variant(content, it, progress, rnd, pics, recall = it in recall) }
+                            .forEach { add += it; extra[it] = "지난번에 틀린 것" }
+                        val practiced = (app.store.logsSince(app.today())[app.today()]?.get(AppState.LOG_PRACTICE) ?: 0) > 0
+                        val spot = if (practiced) null else app.weakSpots().firstOrNull()
+                        if (spot != null) com.nihongoroad.core.Practice.forSpot(content, spot, progress, app.settings.level, rnd, 4, pics)
+                            .forEach { add += it; extra[it] = "약점 · " + spotTitle(spot) }
+                    }
+                    drill = RetryQueue(base + add)
+                }
             } else if (di < dq.size) {
                 if (di == 0) Text("방금 본 것으로 다지기 문제를 풀어요.", fontSize = 13.sp, color = palette().sub)
                 val q = dq[di]
+                extra[q]?.let { Text(it, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Brand.Sakura) }
                 QuestionView(app, q) { ok ->
                     val again = q in drill!!.retried
+                    val tag = extra[q]
+                    if (tag == "지난번에 틀린 것") app.ghostResult(q.key, ok)
+                    if (tag?.startsWith("약점") == true) app.log(AppState.LOG_PRACTICE)
                     if (ok) { if (!again) dRight++ }
                     else {
-                        if (!again) { dWrong = dWrong + q; app.relearn(q.key) }
+                        if (!again) { dWrong = dWrong + q; if (tag == null) app.relearn(q.key) }
                         drill!!.onWrong(content, di, q, app.progress(), rnd, WordPics.ids(ctxDrill).keys)
                     }
                     di++
@@ -256,6 +279,13 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                 if (dWrong.isNotEmpty()) SurfaceCard {
                     Text("다시 볼 것", fontWeight = FontWeight.Bold, color = pal.ink)
                     dWrong.forEach { w -> Text(w.explain.lines().first(), fontSize = 14.sp, color = pal.sub) }
+                }
+                val leeches = remember { if (isReview) app.leeches() else emptyList() }
+                if (leeches.isNotEmpty()) SurfaceCard {
+                    Text("여러 번 틀린 것 ${leeches.size}개", fontWeight = FontWeight.Bold, color = pal.ink)
+                    Text(leeches.joinToString("  ") { c -> content.vocab(c.key)?.w ?: content.kanji(c.key)?.k ?: content.grammar(c.key.removePrefix("g:"))?.p ?: "" }, fontSize = 16.sp, color = pal.ink)
+                    Text("같은 카드를 또 보지 않고 그림·다른 문장·비슷한 것과 비교하며 익혀요.", fontSize = 12.5.sp, color = pal.sub)
+                    TonalButton("다른 방법으로 익히기", { onStart(Session.LeechS) }, Modifier.fillMaxWidth())
                 }
                 val weak = remember { Sessions.weak(app.progress(), 30) }
                 if (weak.isNotEmpty() && s.title != "약한 단어") SurfaceCard {

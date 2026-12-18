@@ -212,8 +212,6 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
             // 오늘의 이야기: 일본어 길 그림 + 며칠째 + 오늘 제목
             DayCard(settings.level, dayNo, dayCount, pack?.t ?: "", p)
 
-            // 오늘의 약점 공부: 틀린 것 다시 보기, 약점 연습, 외우는 방법 바꾸기
-            WeakToday(app, v, log, p, onStart)
 
             // 오늘 할 것(하루 순서대로)
             DayStep.entries.chunked(4).forEach { row ->
@@ -248,36 +246,6 @@ fun HomeScreen(app: AppState, pad: PaddingValues, onStart: (Session) -> Unit) {
             Spacer(Modifier.height(4.dp))
         }
         Spacer(Modifier.height(pad.calculateBottomPadding()))
-    }
-}
-
-/** 오늘 할 약점 공부(있을 때만). 무엇을 왜 하는지 한 줄씩. */
-@Composable
-private fun WeakToday(app: AppState, v: Int, log: Map<String, Int>, p: HomePalette, onStart: (Session) -> Unit) {
-    val ghosts = remember(v) { app.ghostDue().size }
-    val spot = remember(v) { app.weakSpots().firstOrNull() }
-    val leeches = remember(v) { app.leeches().size }
-    val practiced = (log[AppState.LOG_PRACTICE] ?: 0) > 0
-    val rows = buildList {
-        if (ghosts > 0) add(Triple("틀린 것 다시 보기 · ${ghosts}개", "지난번에 틀린 것을 다른 문제로 확인해요", Session.GhostS as Session))
-        if (spot != null && !practiced) add(Triple(spotTitle(spot), "${spot.line} 틀렸어요 · 10문제로 연습", Session.PracticeS(spot.slip.name)))
-        if (leeches > 0) add(Triple("외우는 방법 바꾸기 · ${leeches}개", "여섯 번 넘게 틀린 것을 다른 길로 익혀요", Session.LeechS))
-    }
-    if (rows.isEmpty()) return
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.card).border(1.dp, Brand.Sakura.copy(alpha = 0.3f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        Text("오늘의 약점 공부", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.ink)
-        rows.forEach { (title, why, s) ->
-            Row(Modifier.fillMaxWidth().clickable { onStart(s) }, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                    Text(why, fontSize = 12.sp, color = p.sub)
-                }
-                Text("›", fontSize = 20.sp, color = Brand.Sakura, fontWeight = FontWeight.Bold)
-            }
-        }
     }
 }
 

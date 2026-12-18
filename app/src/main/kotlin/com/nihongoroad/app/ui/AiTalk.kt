@@ -114,33 +114,30 @@ private fun AiTopicPicker(app: AppState, review: TalkReview?, onReview: () -> Un
         AiSettingsCard(app)
         return
     }
-    // 오늘(또는 지난번) 배운 표현으로 이야기하기
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.card)
-            .border(2.dp, if (review != null) Rina else pal.track, RoundedCornerShape(18.dp))
-            .clickable(enabled = review != null, onClick = onReview).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            if (review?.today == false) "지난번에 배운 걸로 이야기하기" else "오늘 배운 걸로 이야기하기",
-            fontWeight = FontWeight.Bold, color = pal.ink, fontSize = 16.sp,
-        )
-        if (review == null) {
-            Text("「문법」이나 「단어」를 하나 마치면 여기서 리나와 복습할 수 있어요.", fontSize = 13.sp, color = pal.sub)
-        } else {
-            Text("${review.day}일째 · ${review.title}", fontSize = 13.sp, color = pal.sub)
-            TargetChips(review, emptySet(), dark = true, onTap = null)
-        }
-    }
     OutlinedTextField(
         app.myName, { app.updateMyName(it) }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("리나가 부를 내 이름") }, placeholder = { Text("예: 민수 (비우면 리나가 물어봐요)") },
     )
-    Text("다른 이야기 하기", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
-    AiChat.topics.chunked(2).forEach { pair ->
+    Text("이야기 고르기", fontWeight = FontWeight.Bold, color = pal.ink, modifier = Modifier.padding(start = 4.dp))
+    // 맨 앞 칸: 오늘(또는 지난번) 배운 걸로. 다른 주제와 같은 크기
+    val reviewTile: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Column(
+            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(pal.card)
+                .then(if (review != null) Modifier.border(1.5.dp, Rina, RoundedCornerShape(16.dp)) else Modifier)
+                .clickable(enabled = review != null, onClick = onReview)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(if (review?.today == false) "지난번 배운 것" else "오늘 배운 것", fontWeight = FontWeight.SemiBold,
+                color = if (review != null) pal.ink else pal.sub, fontSize = 15.sp)
+            Text(review?.let { "${it.day}일째 · ${it.title}" } ?: "문법·단어를 마치면 열려요", color = pal.sub, fontSize = 12.sp,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+    val tiles: List<AiTopic?> = listOf(null) + AiChat.topics
+    tiles.chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEach { tp ->
-                Column(
+                if (tp == null) reviewTile() else Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(pal.card).clickable { onPick(tp) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
