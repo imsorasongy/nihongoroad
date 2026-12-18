@@ -10,10 +10,11 @@ import com.nihongoroad.core.Card
 data class Attempt(
     val at: Long, val day: Long, val key: String, val qtype: String, val skill: String, val ok: Boolean,
     val given: String, val answer: String, val slip: String, val note: String, val tested: String, val ms: Long, val src: String,
+    val other: String = "",
 )
 
 /** 진도 저장소(기기 안의 SQLite). 인터넷을 쓰지 않음. */
-class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 3) {
+class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -25,6 +26,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         db.execSQL("CREATE TABLE done(key TEXT PRIMARY KEY, at INTEGER)")
         createV2(db)
         createV3(db)
+        createV4(db)
     }
 
     /** 2판: 단어장 별표, 내 단어, 모의고사 기록. */
@@ -51,14 +53,53 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createV2(db)
         if (oldVersion < 3) createV3(db)
+        if (oldVersion < 4) createV4(db)
     }
+
+    /** 4판: FSRS 안정성·어려움, 기록에 헷갈린 상대 항목, 틀린 것 다시 보기(유령 복습). */
+    private fun createV4(db: SQLiteDatabase) {
+        for (sql in listOf(
+            "ALTER TABLE cards ADD COLUMN stab REAL DEFAULT 0",
+            "ALTER TABLE cards ADD COLUMN diff REAL DEFAULT 0",
+            "ALTER TABLE attempt ADD COLUMN other TEXT DEFAULT ''",
+        )) try { db.execSQL(sql) } catch (_: Exception) {}
+        db.execSQL("CREATE TABLE IF NOT EXISTS ghost(key TEXT PRIMARY KEY, stage INTEGER, due INTEGER)")
+    }
+
+    /** day 이후의 기록(분석용). */
+    fun attemptsSince(day: Long): List<com.nihongoroad.core.AttemptRow> {
+        val out = ArrayList<com.nihongoroad.core.AttemptRow>()
+        readableDatabase.rawQuery(
+            "SELECT day, key, skill, ok, given, answer, slip, tested, other, src FROM attempt WHERE day >= ? AND qtype NOT IN ('SPEAK', 'AI') ORDER BY at",
+            arrayOf(day.toString()),
+        ).use { c ->
+            while (c.moveToNext()) out += com.nihongoroad.core.AttemptRow(
+                c.getLong(0), c.getString(1), c.getString(2) ?: "", c.getInt(3) == 1, c.getString(4) ?: "", c.getString(5) ?: "",
+                c.getString(6) ?: "", c.getString(7) ?: "", c.getString(8) ?: "", c.getString(9) ?: "",
+            )
+        }
+        return out
+    }
+
+    /** 다시 보기: 항목 → (단계, 다음 날짜). */
+    fun ghosts(): MutableMap<String, Pair<Int, Long>> {
+        val out = HashMap<String, Pair<Int, Long>>()
+        readableDatabase.rawQuery("SELECT key, stage, due FROM ghost", null).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getInt(1) to c.getLong(2) }
+        return out
+    }
+
+    fun setGhost(key: String, stage: Int, due: Long) {
+        writableDatabase.insertWithOnConflict("ghost", null, ContentValues().apply { put("key", key); put("stage", stage); put("due", due) }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteGhost(key: String) { writableDatabase.delete("ghost", "key = ?", arrayOf(key)) }
 
     /** 푼 문제 하나 기록. */
     fun addAttempt(a: Attempt) {
         writableDatabase.insert("attempt", null, ContentValues().apply {
             put("at", a.at); put("day", a.day); put("key", a.key); put("qtype", a.qtype); put("skill", a.skill)
             put("ok", if (a.ok) 1 else 0); put("given", a.given); put("answer", a.answer); put("slip", a.slip)
-            put("note", a.note); put("tested", a.tested); put("ms", a.ms); put("src", a.src)
+            put("note", a.note); put("tested", a.tested); put("ms", a.ms); put("src", a.src); put("other", a.other)
         })
     }
 
@@ -124,9 +165,9 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
 
     fun loadCards(): MutableMap<String, Card> {
         val out = HashMap<String, Card>()
-        readableDatabase.rawQuery("SELECT key, reps, lapses, ease, interval, due, last FROM cards", null).use { c ->
+        readableDatabase.rawQuery("SELECT key, reps, lapses, ease, interval, due, last, stab, diff FROM cards", null).use { c ->
             while (c.moveToNext()) {
-                val card = Card(c.getString(0), c.getInt(1), c.getInt(2), c.getDouble(3), c.getInt(4), c.getLong(5), c.getLong(6))
+                val card = Card(c.getString(0), c.getInt(1), c.getInt(2), c.getDouble(3), c.getInt(4), c.getLong(5), c.getLong(6), c.getDouble(7), c.getDouble(8))
                 out[card.key] = card
             }
         }
@@ -137,6 +178,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         val v = ContentValues().apply {
             put("key", card.key); put("reps", card.reps); put("lapses", card.lapses); put("ease", card.ease)
             put("interval", card.interval); put("due", card.due); put("last", card.last); put("created", created)
+            put("stab", card.stab); put("diff", card.diff)
         }
         // created는 처음 저장할 때 값을 유지
         val db = writableDatabase
@@ -204,6 +246,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
             delete("done", null, null)
             delete("mock", null, null)
             delete("attempt", null, null)
+            delete("ghost", null, null)
         }
     }
 }

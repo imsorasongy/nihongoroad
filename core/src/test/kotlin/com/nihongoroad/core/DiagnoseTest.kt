@@ -97,3 +97,38 @@ class DiagnoseTest {
         assertTrue((count["reading"]?.get(1) ?: 0) > (count["reading"]?.get(0) ?: 1) / 2)
     }
 }
+
+class FsrsWeakTest {
+    @Test fun fsrsIntervalsGrow() {
+        var c = Card("v:x")
+        c = Srs.review(c, Grade.GOOD, 0)
+        val first = c.interval
+        c = Srs.review(c, Grade.GOOD, c.due)
+        assertTrue(c.interval > first, "$first → ${c.interval}")
+        val fail = Srs.review(c, Grade.AGAIN, c.due)
+        assertEquals(1, fail.interval)
+        assertEquals(c.lapses + 1, fail.lapses)
+        assertTrue(fail.stab < c.stab)
+        // 옛 카드(SM-2)도 이어서 계산
+        val old = Card("v:y", reps = 4, ease = 2.5, interval = 20, due = 100, last = 80)
+        val next = Srs.review(old, Grade.GOOD, 100)
+        assertTrue(next.interval > 20, next.toString())
+    }
+
+    @Test fun weakSpotsAndPractice() {
+        val dir = listOf("../app/src/main/assets/content", "app/src/main/assets/content").map { java.io.File(it) }.first { it.isDirectory }
+        val c = ContentParser.load { java.io.File(dir, it).readText() }
+        val rows = listOf(
+            AttemptRow(1, "v:病院:びょういん", "READ", false, "びよういん", "びょういん", "YOON", "YOON,ONKUN", "", ""),
+            AttemptRow(1, "v:病院:びょういん", "READ", false, "びよういん", "びょういん", "YOON", "YOON", "", ""),
+            AttemptRow(1, "v:x", "READ", true, "", "", "", "YOON", "", ""),
+        )
+        val spots = Weakness.analyze(rows)
+        assertEquals(Slip.YOON, spots.first().slip)
+        assertEquals(3, spots.first().chances)
+        val progress = Progress(cards = hashMapOf())
+        val qs = Practice.forSpot(c, spots.first(), progress, Level.N5, Random(1))
+        assertTrue(qs.size >= 5, qs.size.toString())
+        qs.forEach { q -> assertEquals(2, q.options.size); assertTrue(q.audio in q.options) }
+    }
+}

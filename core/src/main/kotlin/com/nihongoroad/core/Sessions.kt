@@ -77,7 +77,7 @@ object Sessions {
      * 오늘 처음 배운 것과 틀린 적 있는 것을 먼저 냄. 단어는 뜻·거꾸로(뜻→단어)·읽기 문제를 섞음.
      * 오늘 한 것이 모자라면 최근 사흘 안에 본 것으로 채움.
      */
-    fun miniTest(content: Content, progress: Progress, today: Long, n: Int, rnd: Random): List<Question> {
+    fun miniTest(content: Content, progress: Progress, today: Long, n: Int, rnd: Random, recall: Set<String> = emptySet()): List<Question> {
         fun kindOk(k: String) = k.startsWith("v:") || k.startsWith("k:") || k.startsWith("g:")
         val todays = progress.cards.values.filter { kindOk(it.key) && it.last == today }
         val recent = progress.cards.values.filter { kindOk(it.key) && it.last in (today - 3) until today }
@@ -90,7 +90,8 @@ object Sessions {
             val lv = content.levelOf(c.key)?.let { content[it] } ?: continue
             val q = when (Keys.kind(c.key)) {
                 ItemKind.VOCAB -> content.vocab(c.key)?.let { v ->
-                    when (vi++ % 3) {
+                    // 떠올리기 단계의 단어는 뜻을 보고 일본어 고르기
+                    when (if (c.key in recall) 0 else vi++ % 3) {
                         0 -> QuestionFactory.reverse(v, lv.vocab, rnd, content)
                         1 -> QuestionFactory.reading(v, lv.vocab, rnd, content) ?: QuestionFactory.reverse(v, lv.vocab, rnd, content)
                         else -> QuestionFactory.meaning(v, lv.vocab, rnd, content)
@@ -120,7 +121,7 @@ object Sessions {
      * 단어는 뜻→일본어 떠올리기, 듣고 뜻 고르기, 예문 빈칸을 돌아가며 내고,
      * 한자는 그 한자가 들어간 단어의 읽기(배운 단어 먼저)를 냄. 약한 항목은 한 문제 더.
      */
-    fun drill(content: Content, keys: List<String>, progress: Progress, rnd: Random, max: Int = 20, pics: Set<String> = emptySet()): List<Question> {
+    fun drill(content: Content, keys: List<String>, progress: Progress, rnd: Random, max: Int = 20, pics: Set<String> = emptySet(), recall: Set<String> = emptySet()): List<Question> {
         val out = mutableListOf<Question>()
         var t = 0
         for (key in keys.distinct()) {
@@ -134,7 +135,7 @@ object Sessions {
                         { QuestionFactory.listenWord(v, lv.vocab, rnd, content) },
                         { QuestionFactory.cloze(v, lv.vocab, rnd, content) },
                     )
-                    val first = t++ % 3
+                    val first = if (key in recall) (if (rnd.nextBoolean()) 0 else 2) else t++ % 3
                     val order = (0 until 3).map { makers[(first + it) % 3] }
                     val qs = order.asSequence().mapNotNull { it() }.take(if (weak) 2 else 1).toList()
                     out += qs

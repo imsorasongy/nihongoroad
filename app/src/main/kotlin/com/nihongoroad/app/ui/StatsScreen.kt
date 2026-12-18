@@ -57,7 +57,7 @@ import com.nihongoroad.core.Stats
 import java.time.LocalDate
 
 @Composable
-fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}) {
+fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}, onStart: (Session) -> Unit = {}) {
     val content = app.content ?: return
     val v = app.version
     val p = palette()
@@ -78,6 +78,7 @@ fun StatsScreen(app: AppState, pad: PaddingValues, onOpen: (Detail) -> Unit = {}
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Text("통계", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = p.ink, modifier = Modifier.padding(horizontal = 4.dp))
+        WeakList(app, onStart)
         LevelCard(app)
         // 숫자 네 칸: 그림, 숫자, 이름이 같은 높이에 줄 맞춰 놓임
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

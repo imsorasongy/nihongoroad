@@ -39,30 +39,35 @@ class LipTest {
 class SrsTest {
     @Test fun goodGrowsInterval() {
         var c = Card("v:x:y")
-        c = Srs.review(c, Grade.GOOD, 100); assertEquals(1, c.interval); assertEquals(101, c.due)
-        c = Srs.review(c, Grade.GOOD, 101); assertEquals(3, c.interval)
-        c = Srs.review(c, Grade.GOOD, 104); assertEquals(8, c.interval)
-        assertTrue(c.learned)
+        // 처음 본 날은 연습 단계가 없으니 이틀 뒤로 짧게
+        c = Srs.review(c, Grade.GOOD, 100); assertEquals(2, c.interval); assertEquals(102, c.due)
+        val i1 = c.interval
+        c = Srs.review(c, Grade.GOOD, c.due); assertTrue(c.interval > i1, c.toString())
+        c = Srs.review(c, Grade.GOOD, c.due); c = Srs.review(c, Grade.GOOD, c.due)
+        assertTrue(c.learned, c.toString())
     }
 
     @Test fun againResets() {
-        var c = Card("k", reps = 5, interval = 20, ease = 2.5)
+        var c = Card("k", reps = 5, interval = 20, ease = 2.5, last = 30)
         c = Srs.review(c, Grade.AGAIN, 50)
         assertEquals(1, c.interval); assertEquals(51, c.due); assertEquals(1, c.lapses)
-        assertEquals(2.3, c.ease, 1e-9)
+        assertTrue(c.stab < 20 && c.diff > 5.0, c.toString())
     }
 
-    @Test fun easeFloorAndCap() {
-        var c = Card("k", interval = 300, ease = 1.31)
-        c = Srs.review(c, Grade.HARD, 0)
-        assertEquals(Srs.MIN_EASE, c.ease, 1e-9)
-        c = Srs.review(c.copy(ease = 3.0), Grade.EASY, 0)
-        assertEquals(Srs.MAX_INTERVAL, c.interval)
+    @Test fun capAndHardEasy() {
+        val c = Card("k", reps = 9, interval = 300, ease = 2.5, last = 0, due = 300)
+        assertEquals(Srs.MAX_INTERVAL, Srs.review(c, Grade.EASY, 300).interval)
+        val base = Card("k", reps = 3, interval = 10, last = 0, due = 10)
+        val hard = Srs.review(base, Grade.HARD, 10).interval
+        val good = Srs.review(base, Grade.GOOD, 10).interval
+        val easy = Srs.review(base, Grade.EASY, 10).interval
+        assertTrue(hard < good && good < easy, "$hard $good $easy")
     }
 
     @Test fun dueOrder() {
-        val cards = listOf(Card("a", due = 5, interval = 3), Card("b", due = 3, interval = 9), Card("c", due = 9))
-        assertEquals(listOf("b", "a"), Srs.dueCards(cards, 6, 10).map { it.key })
+        // 기억날 확률이 낮은 것(간격에 비해 오래 지난 것)부터
+        val cards = listOf(Card("a", reps = 2, due = 5, interval = 3), Card("b", reps = 2, due = 3, interval = 9), Card("c", due = 9))
+        assertEquals(listOf("a", "b"), Srs.dueCards(cards, 6, 10).map { it.key })
     }
 }
 

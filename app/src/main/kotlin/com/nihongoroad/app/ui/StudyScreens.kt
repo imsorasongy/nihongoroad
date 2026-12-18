@@ -77,6 +77,12 @@ sealed interface Session {
     data object MiniTest : Session
     data object AiTalk : Session
     data class MockS(val level: com.nihongoroad.core.Level) : Session
+    /** 틀린 것 다시 보기. */
+    data object GhostS : Session
+    /** 약점 하나 연습(까닭 이름). */
+    data class PracticeS(val slip: String) : Session
+    /** 여러 번 틀린 것을 다른 방법으로 익히기. */
+    data object LeechS : Session
 }
 
 @Composable
@@ -94,7 +100,9 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         is Session.Speaking -> "speak"
         is Session.ReadingS -> "read"
         is Session.DialogueS -> "dialogue"
-        Session.MiniTest, Session.AiTalk, is Session.MockS -> null
+        Session.GhostS -> "ghost"
+        is Session.PracticeS -> "practice"
+        Session.MiniTest, Session.AiTalk, is Session.MockS, Session.LeechS -> null
     }
     DisposableEffect(session) {
         if (paceKind != null) app.beginPace(paceKind)
@@ -113,6 +121,9 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
         Session.MiniTest -> MiniTestSession(app, onClose)
         Session.AiTalk -> AiTalkSession(app, onClose) { chained = it }
         is Session.MockS -> MockSession(app, session.level, onClose) { chained = it }
+        Session.GhostS -> GhostSession(app, onClose)
+        is Session.PracticeS -> PracticeSession(app, session.slip, onClose)
+        Session.LeechS -> LeechSession(app, onClose)
     }
 }
 
@@ -120,8 +131,10 @@ fun SessionHost(app: AppState, session: Session, onClose: () -> Unit) {
 @Composable
 fun MiniTestSession(app: AppState, onClose: () -> Unit) {
     val content = app.content ?: return
-    val qs = remember { Sessions.miniTest(content, app.progress(), app.today(), 10, Random(System.nanoTime())) }
-    Prefetch(app, qs) { qs.mapNotNull { it.audio }.map { it to null } }
+    val rnd = remember { Random(System.nanoTime()) }
+    val queue = remember { RetryQueue(Sessions.miniTest(content, app.progress(), app.today(), 10, rnd, app.recallKeys())) }
+    val qs = queue.list
+    Prefetch(app, queue) { qs.mapNotNull { it.audio }.map { it to null } }
     var i by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     var wrong by remember { mutableStateOf(listOf<Question>()) }
@@ -133,9 +146,9 @@ fun MiniTestSession(app: AppState, onClose: () -> Unit) {
         if (qs.isEmpty()) {
             DoneView("미니테스트", listOf("오늘 공부한 단어·한자·문법이 아직 없어요."), onClose)
         } else if (q == null) {
-            LaunchedEffect(Unit) { app.saveMiniResult(right, qs.size) }
+            LaunchedEffect(Unit) { app.saveMiniResult(right, queue.original) }
             val pal = palette()
-            DoneView("미니테스트", listOf("${qs.size}문제 중 ${right}개 맞혔어요.") +
+            DoneView("미니테스트", listOf("${queue.original}문제 중 ${right}개 맞혔어요.") +
                 if (wrong.isEmpty()) listOf("오늘 배운 것을 다 기억하고 있어요!") else listOf("틀린 ${wrong.size}개는 내일 복습에 다시 나와요."), onClose)
             if (wrong.isNotEmpty()) SurfaceCard {
                 Text("다시 볼 것", fontWeight = FontWeight.Bold, color = pal.ink)
@@ -143,7 +156,12 @@ fun MiniTestSession(app: AppState, onClose: () -> Unit) {
             }
         } else {
             QuestionView(app, q) { ok ->
-                if (ok) right++ else { wrong = wrong + q; app.relearn(q.key) }
+                val again = q in queue.retried
+                if (ok) { if (!again) right++ }
+                else {
+                    if (!again) { wrong = wrong + q; app.relearn(q.key) }
+                    queue.onWrong(content, i, q, app.progress(), rnd)
+                }
                 i++
             }
         }
@@ -183,11 +201,11 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
     var round by remember(s) { mutableIntStateOf(0) }
     val total = valid.size.coerceAtLeast(1)
     // 다지기: 카드를 다 본 뒤 그 단어·한자로 푸는 문제
-    var drill by remember(s) { mutableStateOf<List<Question>?>(null) }
+    var drill by remember(s) { mutableStateOf<RetryQueue?>(null) }
     var di by remember(s) { mutableIntStateOf(0) }
     var dRight by remember(s) { mutableIntStateOf(0) }
     var dWrong by remember(s) { mutableStateOf(listOf<Question>()) }
-    val dq = drill
+    val dq = drill?.list
     val drilling = queue.isEmpty() && dq != null && di < dq.size
 
     val accent = when (s.title) { "단어", "추가 단어" -> Brand.Vocab; "한자" -> Brand.Kanji; else -> Brand.Navy }
@@ -210,12 +228,17 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
         val key = queue.firstOrNull()
         if (key == null) {
             if (dq == null) {
-                LaunchedEffect(Unit) { drill = Sessions.drill(content, valid, app.progress(), rnd, max = if (s.title == "복습") 10 else 20, pics = WordPics.ids(ctxDrill).keys) }
+                LaunchedEffect(Unit) { drill = RetryQueue(Sessions.drill(content, valid, app.progress(), rnd, max = if (s.title == "복습") 10 else 20, pics = WordPics.ids(ctxDrill).keys, recall = app.recallKeys())) }
             } else if (di < dq.size) {
                 if (di == 0) Text("방금 본 것으로 다지기 문제를 풀어요.", fontSize = 13.sp, color = palette().sub)
                 val q = dq[di]
                 QuestionView(app, q) { ok ->
-                    if (ok) dRight++ else { dWrong = dWrong + q; app.relearn(q.key) }
+                    val again = q in drill!!.retried
+                    if (ok) { if (!again) dRight++ }
+                    else {
+                        if (!again) { dWrong = dWrong + q; app.relearn(q.key) }
+                        drill!!.onWrong(content, di, q, app.progress(), rnd, WordPics.ids(ctxDrill).keys)
+                    }
                     di++
                 }
                 TextButton(onClick = { app.tts.stop(); di = dq.size }, modifier = Modifier.fillMaxWidth()) {

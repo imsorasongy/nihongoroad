@@ -122,7 +122,7 @@ private fun MainShell(app: AppState) {
                         0 -> HomeScreen(app, pad) { session = it }
                         1 -> LibraryScreen(app, pad, open)
                         2 -> MockScreen(app, pad) { session = it }
-                        3 -> StatsScreen(app, pad, open)
+                        3 -> StatsScreen(app, pad, open) { session = it }
                         else -> SettingsScreen(app, pad)
                     }
                 }

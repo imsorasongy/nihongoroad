@@ -171,13 +171,25 @@ object Planner {
         val vocab: Int, val kanji: Int, val grammar: Int, val listening: Int, val speaking: Int, val reading: Int, val dialogue: Int,
     )
 
+    /** 정답률에 따른 새 항목 배율. */
+    fun newFactor(accuracy: Double?): Double = when {
+        accuracy == null -> 1.0
+        accuracy < 0.8 -> 0.7
+        accuracy > 0.9 -> 1.2
+        else -> 1.0
+    }
+
     /**
      * 복습을 먼저 넣고, 남은 시간을 새 항목·듣기·말하기·독해·대화로 채움.
      * 모두 하루 최대치(Quota) 안에서, 시간이 모자라면 같은 비율로 줄임.
      * 하루 양은 오늘 이미 한 것까지 합쳐 계산하므로 공부하는 중에 양이 늘어나지 않음.
      */
-    fun plan(content: Content, settings: Settings, progress: Progress, today: Long, pace: Pace = Pace.DEFAULT): DayPlan {
-        val q = Quota.forMinutes(settings.minutes)
+    fun plan(content: Content, settings: Settings, progress: Progress, today: Long, pace: Pace = Pace.DEFAULT, accuracy: Double? = null): DayPlan {
+        val q0 = Quota.forMinutes(settings.minutes)
+        // 최근 사흘 정답률이 80% 아래면 새 항목을 줄이고, 90% 위면 조금 늘림(80~90%에 머물게)
+        val nf = newFactor(accuracy)
+        fun scaleNew(n: Int) = if (n == 0) 0 else maxOf(1, (n * nf).roundToInt())
+        val q = q0.copy(newVocab = scaleNew(q0.newVocab), newKanji = scaleNew(q0.newKanji), newGrammar = if (nf < 1.0) maxOf(1, q0.newGrammar - 1) else q0.newGrammar)
         val budget = settings.minutes * 60.0
         val dueTotal = progress.cards.values.count { it.due <= today }
         // 복습은 고른 시간의 60%까지 먼저 넣음

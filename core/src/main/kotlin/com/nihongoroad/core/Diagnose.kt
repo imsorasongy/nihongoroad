@@ -25,7 +25,7 @@ enum class Slip(val label: String, val say: String) {
 }
 
 /** 오답 보기 하나가 어떤 착각인지. note: 그 보기가 실제로 뜻하는 것(예: 'びよういん = 미용실'). */
-data class Why(val slip: Slip, val note: String = "")
+data class Why(val slip: Slip, val note: String = "", val with: String = "")
 
 /** 모양이 비슷해서 자주 헷갈리는 한자 묶음. */
 object Similar {
@@ -194,7 +194,7 @@ object Diagnose {
         if (option in particles && right in particles) return Why(Slip.PARTICLE)
         val rightIsPattern = right.length >= 2 && (g?.let { grammarForms(it.p) }.orEmpty().any { it == right || it.startsWith(right) || it.endsWith(right) || right.endsWith(it) } ||
             grammarOf(right, all, "") != null)
-        if (rightIsPattern) grammarOf(option, all, g?.let { Keys.grammar(it.id) } ?: "")?.let { return Why(Slip.GRAMMAR, "${it.p}: ${it.ko}") }
+        if (rightIsPattern) grammarOf(option, all, g?.let { Keys.grammar(it.id) } ?: "")?.let { return Why(Slip.GRAMMAR, "${it.p}: ${it.ko}", Keys.grammar(it.id)) }
         if (option.length >= 2 && right.length >= 2 && option[0] == right[0]) return Why(Slip.CONJ)
         return null
     }

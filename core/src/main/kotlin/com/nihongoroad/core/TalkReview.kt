@@ -37,13 +37,18 @@ object TalkReviews {
      * 통화에 쓸 날을 고름: 지금 날의 「문법」이나 「단어」를 마쳤으면 오늘, 아니면 바로 앞의 배운 날.
      * 카드가 있는(배운) 것만 쓰고, 배운 것이 없으면 null.
      * exact: 글자 비교로 ✓를 붙여야 할 때(폰 AI) true. 알아볼 수 없는 문법은 뺌.
+     * extra: 떠올리기 연습 중이거나 자주 틀리는 단어. 두 개까지 통화에 섞음.
      */
-    fun pick(content: Content, days: List<DayPack>, dayNo: Int, stepsDone: Set<DayStep>, cards: Map<String, Card>, exact: Boolean = false): TalkReview? {
+    fun pick(content: Content, days: List<DayPack>, dayNo: Int, stepsDone: Set<DayStep>, cards: Map<String, Card>, exact: Boolean = false, extra: List<String> = emptyList()): TalkReview? {
         val start = if (DayStep.GRAMMAR in stepsDone || DayStep.WORDS in stepsDone) dayNo else dayNo - 1
         for (n in start downTo 1) {
             val pack = days.getOrNull(n - 1) ?: continue
-            val targets = targets(content, pack, cards, exact)
-            if (targets.isEmpty()) continue
+            val base = targets(content, pack, cards, exact)
+            if (base.isEmpty()) continue
+            val more = extra.asSequence().mapNotNull { content.vocab(it) }
+                .filter { v -> v.pos !in skipPos && v.w.length in 2..6 && base.none { it.label == v.w } && v.w.any { it.code in 0x4E00..0x9FFF || it.code in 0x30A1..0x30FA } }
+                .take(2).map { TalkTarget(it.w, it.ko, it.ex, vocab = it) }.toList()
+            val targets = if (more.isEmpty()) base else base.take(TOTAL - more.size) + more
             return TalkReview(
                 day = n, title = pack.t, today = n == dayNo,
                 dialogue = content.dialogue(pack.d)?.let { d -> d.ln.joinToString("\n") { "${d.sp.getOrNull(it.s)?.n.orEmpty()}: ${it.jp}" } }.orEmpty(),

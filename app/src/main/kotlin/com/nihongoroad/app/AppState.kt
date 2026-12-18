@@ -168,7 +168,7 @@ class AppState(private val context: Context) {
 
     fun todayLog(): Map<String, Int> = store.logsSince(today())[today()].orEmpty()
 
-    fun plan(): DayPlan? = content?.let { Planner.plan(it, settings, progress(), today(), pace) }
+    fun plan(): DayPlan? = content?.let { Planner.plan(it, settings, progress(), today(), pace, com.nihongoroad.core.Weakness.accuracy(recentAttempts(), today())) }
 
     /** 항목 하나에 걸리는 시간. 일주일쯤 쓰면 실제 기록으로 맞춤. */
     var pace: Pace = Pace.DEFAULT
@@ -234,11 +234,11 @@ class AppState(private val context: Context) {
         return next
     }
 
-    /** 미니테스트에서 틀린 항목: 내일 복습에 다시 나오게 함(간격을 1일로). 오늘 한 양에는 안 셈. */
+    /** 미니테스트에서 틀린 항목: '까먹었어요'처럼 계산해서 내일 다시 나오게 함. 오늘 한 양에는 안 셈. */
     fun relearn(key: String) {
         val t = today()
         val old = cards[key] ?: return
-        val next = old.copy(lapses = old.lapses + 1, interval = 1, due = t + 1, ease = maxOf(Srs.MIN_EASE, old.ease - 0.15), last = t)
+        val next = Srs.review(old, Grade.AGAIN, t)
         cards[key] = next
         store.saveCard(next, t)
         version++
@@ -308,7 +308,8 @@ class AppState(private val context: Context) {
 
     /** 리나와 복습 통화에서 쓸 표현과 글. 아직 배운 것이 없으면 null. */
     fun talkReview(): com.nihongoroad.core.TalkReview? = content?.let { c ->
-        com.nihongoroad.core.TalkReviews.pick(c, c[settings.level].days, dayNo(), stepsDone(), cards, exact = aiConfig.provider == AiProvider.PHONE)
+        com.nihongoroad.core.TalkReviews.pick(c, c[settings.level].days, dayNo(), stepsDone(), cards, exact = aiConfig.provider == AiProvider.PHONE,
+            extra = (recallKeys() + weakSpots().flatMap { s -> s.pairs.map { it.first } }).filter { it.startsWith("v:") }.distinct())
     }
 
     /** 하루 단계 하나를 마침. 핵심 단계를 다 마치면 그날을 끝낸 날로 기록. */
@@ -509,10 +510,67 @@ class AppState(private val context: Context) {
             com.nihongoroad.app.data.Attempt(
                 System.currentTimeMillis(), today(), q.key, q.type.name, Diagnose.skillOf(q), ok,
                 given, q.options.getOrNull(q.answer).orEmpty(), why?.slip?.name.orEmpty(), why?.note.orEmpty(),
-                Diagnose.tested(q).joinToString(",") { it.name }, ms, src,
+                Diagnose.tested(q).joinToString(",") { it.name }, ms, src, why?.with.orEmpty(),
             )
         )
+        // 틀린 단어·한자·문법은 '다시 보기'에 넣음(다음 날 → 3일 → 일주일)
+        val k = q.key
+        if (!ok && src != "ghost" && src != "practice" && (k.startsWith("v:") || k.startsWith("k:") || k.startsWith("g:") || k.startsWith("u:"))) {
+            store.setGhost(k, 0, today() + 1)
+        }
+        attemptsCache = null
         return why
+    }
+
+    // ───── 틀린 것 다시 보기 ─────
+    /** 오늘 다시 볼 항목. */
+    fun ghostDue(): List<String> = store.ghosts().filter { it.value.second <= today() }.keys.toList()
+
+    /** 다시 보기 결과: 맞히면 다음 단계(1 → 3 → 7일), 세 번 맞히면 끝. 틀리면 처음부터. */
+    fun ghostResult(key: String, ok: Boolean) {
+        val (stage, _) = store.ghosts()[key] ?: (0 to 0L)
+        if (!ok) store.setGhost(key, 0, today() + 1)
+        else if (stage + 1 >= GHOST_DAYS.size) store.deleteGhost(key)
+        else store.setGhost(key, stage + 1, today() + GHOST_DAYS[stage + 1])
+        version++
+    }
+
+    // ───── 약점 분석 ─────
+    private var attemptsCache: Pair<Long, List<com.nihongoroad.core.AttemptRow>>? = null
+    /** 최근 2주 기록. */
+    fun recentAttempts(): List<com.nihongoroad.core.AttemptRow> {
+        attemptsCache?.takeIf { it.first == today() }?.let { return it.second }
+        val rows = store.attemptsSince(today() - 13)
+        attemptsCache = today() to rows
+        return rows
+    }
+    fun weakSpots(): List<com.nihongoroad.core.WeakSpot> = com.nihongoroad.core.Weakness.analyze(recentAttempts())
+    fun recallKeys(): Set<String> = com.nihongoroad.core.Weakness.recallKeys(recentAttempts())
+
+    // ───── 거머리(여러 번 틀린 것): 외우는 방법 바꾸기 ─────
+    private fun leechHandled(): Map<String, Long> = store.get("leeches").orEmpty().split(';').mapNotNull { e ->
+        e.split('=').takeIf { it.size == 2 }?.let { it[0] to (it[1].toLongOrNull() ?: 0L) }
+    }.toMap()
+
+    /** 오늘 다시 익힐 것(일주일 안에 이미 한 것은 빼고 하루 세 개까지). */
+    fun leeches(): List<Card> {
+        val recent = leechHandled().filter { today() - it.value < 7 }.keys
+        val doneToday = leechHandled().count { it.value == today() }
+        return com.nihongoroad.core.Weakness.leeches(progress(), recent, (3 - doneToday).coerceAtLeast(0))
+    }
+
+    /** 다른 방법으로 다시 익힘: 내일 다시 보게 하고, 열 번 넘게 틀린 것은 단어장에도 모아 둠. */
+    fun leechDone(key: String) {
+        val t = today()
+        cards[key]?.let { c ->
+            val next = c.copy(due = t + 1, interval = 1, last = t, stab = maxOf(1.0, minOf(c.stab, 1.0)))
+            cards[key] = next
+            store.saveCard(next, t)
+            if (c.lapses >= 10 && key !in stars) toggleStar(key)
+        }
+        val m = leechHandled().filter { t - it.value < 30 } + (key to t)
+        store.put("leeches", m.entries.joinToString(";") { "${it.key}=${it.value}" })
+        version++
     }
 
     /** 말하기 기록: 목표 문장, 알아들은 말, 점수(0~100). */
@@ -546,6 +604,7 @@ class AppState(private val context: Context) {
     }
 
     companion object {
+        val GHOST_DAYS = listOf(1, 3, 7)
         const val LOG_NEW_V = "new_v"
         const val LOG_NEW_K = "new_k"
         const val LOG_NEW_G = "new_g"
@@ -557,6 +616,7 @@ class AppState(private val context: Context) {
         const val LOG_SECONDS = "sec"
         const val LOG_AI = "ai"
         const val LOG_MOCK = "mock"
+        const val LOG_PRACTICE = "practice"
         const val PACE_WINDOW_DAYS = 14
         val PACE_KINDS = listOf("vocab", "kanji", "grammar", "review", "listen", "speak", "read", "dialogue")
     }

@@ -76,7 +76,7 @@ object QuestionFactory {
             QType.MEANING, v.id, v.w, if (v.w != v.r) v.r else "", null,
             v.ko, (same + any).map { it.ko }.filter { koMain(it) != koMain(v.ko) },
             "${v.w}（${v.r}）= ${v.ko}", rnd,
-            lookalikes(v, pool, c, rnd).map { (o, s) -> o.ko to Why(s, label(o)) },
+            lookalikes(v, pool, c, rnd).map { (o, s) -> o.ko to Why(s, label(o), o.id) },
         )
     }
 
@@ -87,7 +87,7 @@ object QuestionFactory {
         return build(
             QType.MEANING, v.id, koMain(v.ko), "알맞은 일본어는?", null,
             v.w, (same + any).map { it.w }, "${v.w}（${v.r}）= ${v.ko}", rnd,
-            lookalikes(v, pool, c, rnd).map { (o, s) -> o.w to Why(s, label(o)) },
+            lookalikes(v, pool, c, rnd).map { (o, s) -> o.w to Why(s, label(o), o.id) },
         )
     }
 
@@ -99,7 +99,7 @@ object QuestionFactory {
         return build(
             QType.PICTURE, v.id, "", "그림에 맞는 말은?", null,
             v.w, (withPic + any).map { it.w }, "${v.w}（${v.r}）= ${v.ko}", rnd,
-            lookalikes(v, pool, c, rnd).take(1).map { (o, s) -> o.w to Why(s, label(o)) },
+            lookalikes(v, pool, c, rnd).take(1).map { (o, s) -> o.w to Why(s, label(o), o.id) },
         )?.copy(pic = v.id)
     }
 
@@ -112,7 +112,7 @@ object QuestionFactory {
             QType.MEANING, v.id, blank, "빈칸에 알맞은 단어는?", null,
             v.w, same.map { it.w }, "${v.ex}\n${v.exr}\n${v.exko}", rnd,
             lookalikes(v, pool, c, rnd).filter { it.first.pos == v.pos && !v.ex.contains(it.first.w) }
-                .map { (o, s) -> o.w to Why(s, label(o)) },
+                .map { (o, s) -> o.w to Why(s, label(o), o.id) },
         )?.copy(explain = "${v.w}（${v.r}）= ${v.ko}\n${v.ex}\n${v.exko}")
     }
 
@@ -134,7 +134,7 @@ object QuestionFactory {
         fun noteOf(r: String) = c?.vocabByReading(r)?.takeIf { it.w != v.w }?.let { label(it) } ?: ""
         val byKanji = if (c == null) emptyList() else
             (Diagnose.readingSwaps(v.w, v.r, c::kanjiOf, rnd).take(2) +
-                lookalikes(v, pool, c, rnd).filter { it.second == Slip.SHAPE && it.first.r != v.r }.map { (o, s) -> o.r to Why(s, label(o)) })
+                lookalikes(v, pool, c, rnd).filter { it.second == Slip.SHAPE && it.first.r != v.r }.map { (o, s) -> o.r to Why(s, label(o), o.id) })
                 .shuffled(rnd).take(1)
         val bySound = Diagnose.soundVariants(v.r, rnd).take(1).map { (r, s) -> r to Why(s, noteOf(r)) }
         return build(
@@ -166,7 +166,7 @@ object QuestionFactory {
             .filter { it !in mine }
         val shape = Similar.of(k.k.first()).mapNotNull { s -> (c?.kanjiOf(s) ?: pool.firstOrNull { it.k == s.toString() }) }
             .mapNotNull { o -> (if (useOn) o.on.firstOrNull() else o.kun.firstOrNull()?.let { kun(it) })?.let { it to o } }
-            .filter { it.first !in mine }.map { (r, o) -> r to Why(Slip.SHAPE, "${o.k}: $r") }
+            .filter { it.first !in mine }.map { (r, o) -> r to Why(Slip.SHAPE, "${o.k}: $r", o.id) }
         val other = (if (useOn) k.kun.map { kun(it) } else k.on).map { it to Why(Slip.ONKUN, "${k.k}의 ${if (useOn) "훈독" else "음독"}") }
         val sound = if (right.contains('(')) emptyList() else Diagnose.soundVariants(right, rnd)
             .map { (r, s) -> (if (useOn) Kana.toKatakana(r) else r) to Why(s) }.filter { it.first !in mine }
