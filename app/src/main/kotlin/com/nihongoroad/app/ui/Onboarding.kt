@@ -101,7 +101,7 @@ fun PlacementScreen(app: AppState, onCancel: () -> Unit, onDone: (Level) -> Unit
                     "${placement.level.label} 문제 ${placement.indexInBlock + 1} / ${placement.blockSize}",
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 )
-                QuestionView(app, q) { ok ->
+                QuestionView(app, q, record = false) { ok ->
                     placement.answer(if (ok) q.answer else (q.answer + 1) % q.options.size)
                     tick++
                 }

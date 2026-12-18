@@ -102,7 +102,11 @@ fun MockSession(app: AppState, level: Level, onClose: () -> Unit, onStart: (Sess
     }
     if (finished) {
         val result = remember { Mock.grade(qs, answers) }
-        LaunchedEffect(Unit) { app.saveMock(level, result.score, result.passed) }
+        LaunchedEffect(Unit) {
+            // 문제마다 기록(안 푼 문제는 빼고), 과목별 점수도 함께 저장
+            qs.forEachIndexed { k, mq -> answers[k]?.let { a -> app.recordAnswer(mq.q, a, mq.q.options[a], a == mq.q.answer, 0, "mock") } }
+            app.saveMock(level, result.score, result.passed, result.bySection.joinToString(",") { (r, n) -> "$r/$n" })
+        }
         SessionScaffold(app, "결과", null, onClose) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("${result.score}점", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold, color = p.ink)

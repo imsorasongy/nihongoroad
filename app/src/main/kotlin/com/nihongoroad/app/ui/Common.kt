@@ -222,8 +222,10 @@ fun BigText(text: String, onSpeak: (() -> Unit)? = null, trailing: (@Composable 
  * 듣기 문제는 위에 말하는 얼굴이 나오고 문장을 읽어 줌.
  */
 @Composable
-fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
+fun QuestionView(app: AppState, q: Question, record: Boolean = true, onNext: (Boolean) -> Unit) {
     var chosen by remember(q) { mutableStateOf<Int?>(null) }
+    var why by remember(q) { mutableStateOf<com.nihongoroad.core.Why?>(null) }
+    val shownAt = remember(q) { System.currentTimeMillis() }
     val audio = q.audio
     val p = palette()
     LaunchedEffect(q) { audio?.let { app.tts.speak(it) } }
@@ -246,7 +248,7 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
     }
     // 입력식: 읽기를 직접 씀(가나로 답할 수 있는 문제만)
     val typeAns = remember(q, app.typing) { if (app.typing && audio == null) typingAnswers(app, q.options[q.answer], q.key) else null }
-    if (typeAns != null) { TypingAnswer(app, q, typeAns, onNext); return }
+    if (typeAns != null) { TypingAnswer(app, q, typeAns, record, onNext); return }
     // 답을 고른 뒤에는 선택지를 치워서 '다음' 버튼이 바로 손 닿는 곳에 오게 함
     if (chosen == null) q.options.forEachIndexed { i, opt ->
         val c = chosen
@@ -257,7 +259,10 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
                 .border(BorderStroke(1.5.dp, border), RoundedCornerShape(14.dp))
-                .clickable(enabled = chosen == null) { chosen = i }
+                .clickable(enabled = chosen == null) {
+                    chosen = i
+                    if (record) why = app.recordAnswer(q, i, opt, i == q.answer, System.currentTimeMillis() - shownAt)
+                }
                 .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -283,7 +288,7 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
                 if (ok) "✓ 정답이에요" else "✕ 아쉬워요",
                 color = if (ok) Brand.Right else Brand.Wrong, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
             )
-            if (!ok) Text("고른 답: ${q.options[c]}", fontSize = 14.sp, color = p.sub)
+            if (!ok) SlipLines(app, why, q.options[c], q.options[q.answer])
             Text("정답: ${q.options[q.answer]}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Brand.Right)
             if (audio != null) Text(audio, fontSize = 19.sp, color = p.ink)
             // 해설에서 위 문장과 같은 줄은 빼고 보여 줌(같은 문장이 두 번 나오지 않게)
@@ -296,25 +301,56 @@ fun QuestionView(app: AppState, q: Question, onNext: (Boolean) -> Unit) {
 
 /** 입력식 문제: 로마자로 쳐도 가나로 바뀜. 틀리면 정답과 내가 쓴 답을 나란히 보여 줌. */
 @Composable
-private fun TypingAnswer(app: AppState, q: Question, answers: List<String>, onNext: (Boolean) -> Unit) {
+private fun TypingAnswer(app: AppState, q: Question, answers: List<String>, record: Boolean, onNext: (Boolean) -> Unit) {
     var text by remember(q) { mutableStateOf("") }
     var result by remember(q) { mutableStateOf<Boolean?>(null) }
+    var why by remember(q) { mutableStateOf<com.nihongoroad.core.Why?>(null) }
+    val shownAt = remember(q) { System.currentTimeMillis() }
     val p = palette()
     val r = result
     if (r == null) {
         KanaField(text, { text = it }, "읽기를 쓰세요 (로마자로 쳐도 돼요)", big = true)
-        PinnedBottom { PrimaryButton("확인", { result = answers.any { sameKana(text, it) } }, Modifier.fillMaxWidth(), enabled = text.isNotBlank()) }
+        PinnedBottom { PrimaryButton("확인", {
+            val ok = answers.any { sameKana(text, it) }
+            result = ok
+            val typed = com.nihongoroad.core.Romaji.finish(text.trim())
+            // 입력한 읽기는 정답 읽기들과 비교해서 소리 착각인지 찾음
+            if (record) why = app.recordAnswer(q, null, typed, ok, System.currentTimeMillis() - shownAt, alts = answers)
+        }, Modifier.fillMaxWidth(), enabled = text.isNotBlank()) }
     } else {
         val right = q.options[q.answer]
         SurfaceCard {
             Text(if (r) "✓ 정답이에요" else "✕ 아쉬워요", color = if (r) Brand.Right else Brand.Wrong, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-            if (!r) Text("내가 쓴 답: ${com.nihongoroad.core.Romaji.finish(text)}", fontSize = 14.sp, color = p.sub)
+            if (!r) SlipLines(app, why, com.nihongoroad.core.Romaji.finish(text), answers.first(), label = "내가 쓴 답")
             Text("정답: ${answers.first()}" + (if (answers.first() != right) "（$right）" else ""), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Brand.Right)
             val explain = q.explain.lines().filter { it.isNotBlank() }
             if (explain.isNotEmpty()) Text(explain.joinToString("\n"), fontSize = 13.5.sp, color = p.sub)
         }
         LaunchedEffect(q) { app.tts.speak(answers.first()) }
         PinnedBottom { PrimaryButton("다음", { onNext(r) }, Modifier.fillMaxWidth(), color = if (r) Brand.Right else Brand.Navy) }
+    }
+}
+
+/**
+ * 틀린 까닭 몇 줄: 무엇을 헷갈렸는지, 고른 답이 실제로 무슨 말인지, 최근 같은 실수가 몇 번인지.
+ * 소리로 구별되는 실수면 정답과 고른 답을 차례로 들려주는 버튼.
+ */
+@Composable
+fun SlipLines(app: AppState, why: com.nihongoroad.core.Why?, given: String, right: String, label: String = "고른 답") {
+    val p = palette()
+    val slip = why?.slip?.takeIf { it != com.nihongoroad.core.Slip.UNKNOWN }
+    if (slip != null) Text(slip.say, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Brand.Wrong)
+    Text("$label: $given" + (why?.note?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: ""), fontSize = 14.sp, color = p.sub)
+    if (slip != null) {
+        val n = remember(why) { app.slipCount(slip) }
+        if (n >= 2) Text("최근 2주 동안 이런 실수가 ${n}번 있었어요.", fontSize = 12.5.sp, color = p.sub)
+        val kana = { s: String -> s.isNotBlank() && s.all { com.nihongoroad.core.Kana.isKana(it) || it in "()（）" } }
+        if (slip.bySound && kana(given) && kana(right)) {
+            PillButton("🔊 둘 다 듣기", Brand.Listen) {
+                val clean = { s: String -> com.nihongoroad.core.Kana.toHiragana(s.replace("(", "").replace(")", "")) }
+                app.tts.speak(clean(right) + "。" + clean(given) + "。")
+            }
+        }
     }
 }
 

@@ -238,6 +238,7 @@ private fun AiChatView(app: AppState, topic: AiTopic, review: TalkReview?, onClo
                 history += ChatMsg(false, raw)
                 val last = lines.lastOrNull()
                 if (last is Line.Me) lines[lines.lastIndex] = last.copy(text = turn.heard.ifBlank { last.text }, fix = turn.fix, good = turn.good)
+                turn.fix?.let { f -> app.recordFix(f.wrong, f.right, f.why) }
                 if (review != null && last is Line.Me) {
                     // 단어는 글자로도 확인하고, 문법은 AI가 알려 준 것을 믿음(폰 AI는 알려 주지 않아서 글자로 확인)
                     used = used + turn.used.map { it - 1 }.filter { it in review.targets.indices } +

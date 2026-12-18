@@ -137,6 +137,14 @@ class Content(val levels: Map<Level, LevelContent>) {
         m
     }
 
+    private val vocabByW by lazy { HashMap<String, Vocab>().also { m -> allVocab.forEach { m.putIfAbsent(it.w, it) } } }
+    private val vocabByR by lazy { HashMap<String, Vocab>().also { m -> allVocab.forEach { m.putIfAbsent(it.r, it) } } }
+
+    /** 표기가 같은 단어(쉬운 레벨 것). */
+    fun vocabByWord(w: String): Vocab? = vocabByW[w]
+    /** 읽기가 같은 단어(쉬운 레벨 것). 오답 읽기가 실제로 있는 다른 말인지 알려 줄 때 씀. */
+    fun vocabByReading(r: String): Vocab? = vocabByR[r]
+
     /** 글자 하나에 해당하는 한자 카드. */
     fun kanjiOf(c: Char): Kanji? = kanjiByChar[c]
     /** 단어에 들어 있는 한자 카드들(나온 순서대로). */

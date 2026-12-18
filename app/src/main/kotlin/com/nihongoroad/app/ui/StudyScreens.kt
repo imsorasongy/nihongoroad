@@ -297,7 +297,7 @@ fun CardsSession(app: AppState, s: Session.Cards, onClose: () -> Unit, onStart: 
                 }
                 else -> {
                     val g = content.grammar(key.removePrefix("g:"))!!
-                    val q = remember(key, round) { Sessions.grammarReview(g, rnd)!! }
+                    val q = remember(key, round) { Sessions.grammarReview(g, rnd, content.allGrammar)!! }
                     Text("${g.p}  ${g.ko}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     QuestionView(app, q) { ok -> next(if (ok) Grade.GOOD else Grade.AGAIN) }
                     var show by remember(key, round) { mutableStateOf(false) }
@@ -381,7 +381,7 @@ fun GrammarSession(
                     gi++; step = 0; right = 0
                 }
             } else {
-                val q = remember(g.id, step) { QuestionFactory.grammar(g, drill, rnd) }
+                val q = remember(g.id, step) { QuestionFactory.grammar(g, drill, rnd, content.allGrammar) }
                 Text(g.p, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 QuestionView(app, q) { ok ->
                     if (ok) right++
@@ -479,7 +479,7 @@ fun SpeakingSession(app: AppState, n: Int, onClose: () -> Unit) {
                 PinnedBottom {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
-                        PrimaryButton("다음", { next(ok) }, Modifier.weight(1f))
+                        PrimaryButton("다음", { app.recordSpeak(item.key, item.jp, h.firstOrNull().orEmpty(), (score * 100).toInt(), ok, "speak"); next(ok) }, Modifier.weight(1f))
                     }
                 }
             }

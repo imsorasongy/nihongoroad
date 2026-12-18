@@ -24,16 +24,16 @@ object Mock {
         while (out.count { it.section == 0 } < counts[0] && guard++ < 400) {
             val v = vocab.getOrNull(vi++ % vocab.size.coerceAtLeast(1)) ?: break
             val q = when (vi % 4) {
-                0 -> QuestionFactory.reading(v, lv.vocab, rnd)
-                1 -> QuestionFactory.cloze(v, lv.vocab, rnd)
-                2 -> QuestionFactory.reverse(v, lv.vocab, rnd)
-                else -> lv.kanji.randomOrNull(rnd)?.let { QuestionFactory.kanji(it, lv.kanji, rnd) }
+                0 -> QuestionFactory.reading(v, lv.vocab, rnd, content)
+                1 -> QuestionFactory.cloze(v, lv.vocab, rnd, content)
+                2 -> QuestionFactory.reverse(v, lv.vocab, rnd, content)
+                else -> lv.kanji.randomOrNull(rnd)?.let { QuestionFactory.kanji(it, lv.kanji, rnd, content) }
             }
             if (q != null && out.none { it.q.key == q.key }) out += MockQ(0, q)
         }
         // 문법
         lv.grammar.filter { it.q.isNotEmpty() }.shuffled(rnd).take(counts[1]).forEach { g ->
-            out += MockQ(1, QuestionFactory.grammar(g, g.q.random(rnd), rnd))
+            out += MockQ(1, QuestionFactory.grammar(g, g.q.random(rnd), rnd, content.allGrammar))
         }
         // 독해: 본문 두 편에서 두 문제씩
         lv.reading.filter { it.qs.size >= 2 }.shuffled(rnd).take(2).forEach { r ->
@@ -53,7 +53,7 @@ object Mock {
             val q = when (li++ % 3) {
                 0 -> QuestionFactory.listenSentence(v, lv.vocab, rnd)
                 1 -> lv.grammar.randomOrNull(rnd)?.let { QuestionFactory.listenGrammar(it, lv.grammar, rnd) }
-                else -> QuestionFactory.listenWord(v, lv.vocab, rnd)
+                else -> QuestionFactory.listenWord(v, lv.vocab, rnd, content)
             }
             if (q != null && out.none { it.q.audio == q.audio }) out += MockQ(3, q)
         }

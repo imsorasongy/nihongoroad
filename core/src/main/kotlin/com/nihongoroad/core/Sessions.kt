@@ -41,7 +41,7 @@ object Sessions {
         for (v in vocab) {
             if (out.size >= n) break
             val q = when (i++ % 5) {
-                0, 1 -> QuestionFactory.listenWord(v, pool, rnd)
+                0, 1 -> QuestionFactory.listenWord(v, pool, rnd, content)
                 2, 3 -> QuestionFactory.listenSentence(v, pool, rnd)
                 else -> grammar.randomOrNull(rnd)?.let { QuestionFactory.listenGrammar(it, lv.grammar, rnd) }
             }
@@ -91,15 +91,15 @@ object Sessions {
             val q = when (Keys.kind(c.key)) {
                 ItemKind.VOCAB -> content.vocab(c.key)?.let { v ->
                     when (vi++ % 3) {
-                        0 -> QuestionFactory.reverse(v, lv.vocab, rnd)
-                        1 -> QuestionFactory.reading(v, lv.vocab, rnd) ?: QuestionFactory.reverse(v, lv.vocab, rnd)
-                        else -> QuestionFactory.meaning(v, lv.vocab, rnd)
+                        0 -> QuestionFactory.reverse(v, lv.vocab, rnd, content)
+                        1 -> QuestionFactory.reading(v, lv.vocab, rnd, content) ?: QuestionFactory.reverse(v, lv.vocab, rnd, content)
+                        else -> QuestionFactory.meaning(v, lv.vocab, rnd, content)
                     }
                 }
                 ItemKind.KANJI -> content.kanji(c.key)?.let { k ->
-                    (if (vi++ % 2 == 0) kanjiInWord(content, k, progress, rnd) else null) ?: QuestionFactory.kanji(k, lv.kanji, rnd)
+                    (if (vi++ % 2 == 0) kanjiInWord(content, k, progress, rnd) else null) ?: QuestionFactory.kanji(k, lv.kanji, rnd, content)
                 }
-                ItemKind.GRAMMAR -> content.grammar(c.key.removePrefix("g:"))?.let { grammarReview(it, rnd) }
+                ItemKind.GRAMMAR -> content.grammar(c.key.removePrefix("g:"))?.let { grammarReview(it, rnd, content.allGrammar) }
                 else -> null
             }
             if (q != null) out += q
@@ -130,9 +130,9 @@ object Sessions {
                 ItemKind.VOCAB -> {
                     val v = content.vocab(key) ?: continue
                     val makers = listOf<() -> Question?>(
-                        { QuestionFactory.picture(v, lv.vocab, pics, rnd) ?: QuestionFactory.reverse(v, lv.vocab, rnd) },
-                        { QuestionFactory.listenWord(v, lv.vocab, rnd) },
-                        { QuestionFactory.cloze(v, lv.vocab, rnd) },
+                        { QuestionFactory.picture(v, lv.vocab, pics, rnd, content) ?: QuestionFactory.reverse(v, lv.vocab, rnd, content) },
+                        { QuestionFactory.listenWord(v, lv.vocab, rnd, content) },
+                        { QuestionFactory.cloze(v, lv.vocab, rnd, content) },
                     )
                     val first = t++ % 3
                     val order = (0 until 3).map { makers[(first + it) % 3] }
@@ -142,7 +142,7 @@ object Sessions {
                 ItemKind.KANJI -> {
                     val k = content.kanji(key) ?: continue
                     val inWord = kanjiInWord(content, k, progress, rnd)
-                    val reading = QuestionFactory.kanji(k, lv.kanji, rnd)
+                    val reading = QuestionFactory.kanji(k, lv.kanji, rnd, content)
                     out += listOfNotNull(inWord ?: reading, if (weak && inWord != null) reading else null)
                 }
                 else -> {}
@@ -158,10 +158,10 @@ object Sessions {
         val learned = words.filter { it.id in progress.cards }
         val fromCard = k.w.filter { it.size >= 3 && it[0] != k.k }.map { Vocab(k.id, it[0], it[1], it[2]) }
         val word = (learned.shuffled(rnd) + words.take(30).shuffled(rnd) + fromCard.shuffled(rnd)).firstOrNull() ?: return null
-        return QuestionFactory.kanjiInWord(k, word, lv.vocab + content[content.levelOf(word.id) ?: lv.level].vocab, rnd)
+        return QuestionFactory.kanjiInWord(k, word, lv.vocab + content[content.levelOf(word.id) ?: lv.level].vocab, rnd, content)
     }
 
     /** 문법 복습: 연습 문제 하나. */
-    fun grammarReview(g: Grammar, rnd: Random): Question? =
-        g.q.randomOrNull(rnd)?.let { QuestionFactory.grammar(g, it, rnd) }
+    fun grammarReview(g: Grammar, rnd: Random, all: List<Grammar> = emptyList()): Question? =
+        g.q.randomOrNull(rnd)?.let { QuestionFactory.grammar(g, it, rnd, all) }
 }

@@ -4,7 +4,7 @@ N5부터 N1까지, 하루 30분~2시간 계획대로 단어·한자·문법·듣
 
 ## 내려받기 (폰에 바로 설치)
 
-**[⬇ NihongoRoad.apk 내려받기 (최신 1.57)](https://github.com/imsorasongy/nihongoroad/raw/master/download/NihongoRoad.apk)**
+**[⬇ NihongoRoad.apk 내려받기 (최신 1.58)](https://github.com/imsorasongy/nihongoroad/raw/master/download/NihongoRoad.apk)**
 
 1. 폰에서 위 링크를 누르면 APK 파일이 내려받아집니다.
 2. 내려받은 파일을 누르면 설치됩니다. 처음이면 "출처를 알 수 없는 앱 설치"를 허용하라고 나오니 허용해 주세요.

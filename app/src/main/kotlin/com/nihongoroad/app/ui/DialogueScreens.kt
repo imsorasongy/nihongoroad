@@ -375,7 +375,7 @@ fun DialogueSession(app: AppState, id: String, onClose: () -> Unit, dayStep: com
                             PinnedBottom {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TonalButton("다시 말하기", { listen() }, Modifier.weight(1f))
-                                    PrimaryButton("다음", { next(ok) }, Modifier.weight(1f), color = Brand.Dialogue)
+                                    PrimaryButton("다음", { app.recordSpeak(item.key, item.jp, h.firstOrNull().orEmpty(), (score * 100).toInt(), ok, "dialogue"); next(ok) }, Modifier.weight(1f), color = Brand.Dialogue)
                                 }
                             }
                         }

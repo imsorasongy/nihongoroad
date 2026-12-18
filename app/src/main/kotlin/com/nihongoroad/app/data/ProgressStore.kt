@@ -6,8 +6,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.nihongoroad.core.Card
 
+/** 푼 문제 하나. slip·note·tested는 틀린 까닭을 알아낼 때 씀. */
+data class Attempt(
+    val at: Long, val day: Long, val key: String, val qtype: String, val skill: String, val ok: Boolean,
+    val given: String, val answer: String, val slip: String, val note: String, val tested: String, val ms: Long, val src: String,
+)
+
 /** 진도 저장소(기기 안의 SQLite). 인터넷을 쓰지 않음. */
-class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 2) {
+class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -18,6 +24,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
         db.execSQL("CREATE TABLE done(key TEXT PRIMARY KEY, at INTEGER)")
         createV2(db)
+        createV3(db)
     }
 
     /** 2판: 단어장 별표, 내 단어, 모의고사 기록. */
@@ -27,9 +34,40 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         db.execSQL("CREATE TABLE IF NOT EXISTS mock(at INTEGER, level TEXT, score INTEGER, pass INTEGER)")
     }
 
+    /**
+     * 3판: 푼 문제 하나하나의 기록(틀린 까닭을 찾는 데 씀)과 모의고사 과목별 점수.
+     * slip: 틀린 까닭, tested: 그 문제 보기에 들어 있던 착각들(쉼표로), ms: 고르는 데 걸린 시간.
+     */
+    private fun createV3(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS attempt(at INTEGER, day INTEGER, key TEXT, qtype TEXT, skill TEXT, ok INTEGER," +
+                " given TEXT, answer TEXT, slip TEXT, note TEXT, tested TEXT, ms INTEGER, src TEXT)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS attempt_day ON attempt(day)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS attempt_key ON attempt(key)")
+        try { db.execSQL("ALTER TABLE mock ADD COLUMN sections TEXT") } catch (_: Exception) {}
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createV2(db)
+        if (oldVersion < 3) createV3(db)
     }
+
+    /** 푼 문제 하나 기록. */
+    fun addAttempt(a: Attempt) {
+        writableDatabase.insert("attempt", null, ContentValues().apply {
+            put("at", a.at); put("day", a.day); put("key", a.key); put("qtype", a.qtype); put("skill", a.skill)
+            put("ok", if (a.ok) 1 else 0); put("given", a.given); put("answer", a.answer); put("slip", a.slip)
+            put("note", a.note); put("tested", a.tested); put("ms", a.ms); put("src", a.src)
+        })
+    }
+
+    /** day 이후에 이 까닭으로 틀린 횟수. */
+    fun slipCount(slip: String, sinceDay: Long): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM attempt WHERE ok = 0 AND slip = ? AND day >= ?", arrayOf(slip, sinceDay.toString()))
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    fun attemptCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM attempt", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /** 종류별 전체 합계(레벨·배지 계산용). */
     fun totals(): Map<String, Int> {
@@ -78,8 +116,8 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
         return out
     }
 
-    fun addMock(at: Long, level: String, score: Int, pass: Boolean) {
-        writableDatabase.insert("mock", null, ContentValues().apply { put("at", at); put("level", level); put("score", score); put("pass", if (pass) 1 else 0) })
+    fun addMock(at: Long, level: String, score: Int, pass: Boolean, sections: String = "") {
+        writableDatabase.insert("mock", null, ContentValues().apply { put("at", at); put("level", level); put("score", score); put("pass", if (pass) 1 else 0); put("sections", sections) })
     }
 
     fun mockPassedCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM mock WHERE pass = 1", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
@@ -165,6 +203,7 @@ class ProgressStore(context: Context) : SQLiteOpenHelper(context, "progress.db",
             delete("daylog", null, null)
             delete("done", null, null)
             delete("mock", null, null)
+            delete("attempt", null, null)
         }
     }
 }

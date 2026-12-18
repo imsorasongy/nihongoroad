@@ -29,6 +29,10 @@ import com.nihongoroad.core.LevelInfo
 import com.nihongoroad.core.Totals
 import com.nihongoroad.core.Vocab
 import com.nihongoroad.core.Xp
+import com.nihongoroad.core.Question
+import com.nihongoroad.core.Why
+import com.nihongoroad.core.Slip
+import com.nihongoroad.core.Diagnose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -491,10 +495,43 @@ class AppState(private val context: Context) {
         return out
     }
 
+    // ───── 푼 문제 기록(틀린 까닭 찾기) ─────
+    /**
+     * 객관식이나 입력식 문제 하나를 푼 기록. 틀렸으면 까닭을 찾아 함께 남기고 그 까닭을 돌려줌.
+     * chosen: 고른 보기 번호(입력식이면 null), given: 고른 답이나 쓴 답.
+     */
+    fun recordAnswer(q: Question, chosen: Int?, given: String, ok: Boolean, ms: Long, src: String = paceKind ?: "", alts: List<String> = emptyList()): Why? {
+        val why = if (ok) null else Diagnose.why(q, given, chosen, content).let { w ->
+            // 입력식: 정답 표기가 한자면 읽기들과 비교해서 소리 착각을 찾음
+            if (w.slip != Slip.UNKNOWN) w else alts.firstNotNullOfOrNull { Diagnose.kana(it, given) }?.let { Why(it) } ?: w
+        }
+        store.addAttempt(
+            com.nihongoroad.app.data.Attempt(
+                System.currentTimeMillis(), today(), q.key, q.type.name, Diagnose.skillOf(q), ok,
+                given, q.options.getOrNull(q.answer).orEmpty(), why?.slip?.name.orEmpty(), why?.note.orEmpty(),
+                Diagnose.tested(q).joinToString(",") { it.name }, ms, src,
+            )
+        )
+        return why
+    }
+
+    /** 말하기 기록: 목표 문장, 알아들은 말, 점수(0~100). */
+    fun recordSpeak(key: String, target: String, heard: String, score: Int, ok: Boolean, src: String) {
+        store.addAttempt(com.nihongoroad.app.data.Attempt(System.currentTimeMillis(), today(), key, "SPEAK", "SPEAK", ok, heard, target, "", score.toString(), "", 0, src))
+    }
+
+    /** AI 대화에서 고쳐 준 표현 기록. */
+    fun recordFix(wrong: String, right: String, why: String) {
+        store.addAttempt(com.nihongoroad.app.data.Attempt(System.currentTimeMillis(), today(), "ai", "AI", "SPEAK", false, wrong, right, "", why, "", 0, "ai"))
+    }
+
+    /** 최근 days일 동안 이 까닭으로 틀린 횟수. */
+    fun slipCount(slip: Slip, days: Int = 14): Int = store.slipCount(slip.name, today() - days + 1)
+
     // ───── 모의고사 ─────
     fun mockRecords(level: Level) = store.mocks(level.label)
-    fun saveMock(level: Level, score: Int, passed: Boolean) {
-        store.addMock(today(), level.label, score, passed)
+    fun saveMock(level: Level, score: Int, passed: Boolean, sections: String = "") {
+        store.addMock(today(), level.label, score, passed, sections)
         log(LOG_MOCK)
     }
 
